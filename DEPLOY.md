@@ -203,3 +203,18 @@ mail being broken. To cover that, create a free check at a dead-man's-switch
 service (healthchecks.io or similar, period 1 day, grace a few hours) and put
 its ping URL in `HEALTHCHECK_PING_URL`; the script fetches it after every
 clean check, and the outside service emails you when the pings stop.
+
+## 9. Security updates and reboots
+
+Ubuntu's unattended-upgrades installs security updates daily. Kernel and libc
+updates only take effect after a reboot, so let it reboot by itself at a quiet
+hour (08:00 UTC is around midnight Pacific, well before the 3am pipeline):
+
+```bash
+printf 'Unattended-Upgrade::Automatic-Reboot "true";\nUnattended-Upgrade::Automatic-Reboot-Time "08:00";\n' \
+    | sudo tee /etc/apt/apt.conf.d/52unattended-upgrades-local
+```
+
+It reboots only when an installed update asks for one. Services and timers are
+enabled units and come back by themselves; the health check reports a reboot
+that has been pending for more than 14 days.

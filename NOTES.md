@@ -57,9 +57,17 @@ they are triaged.
   installed on the VM, DEPLOY.md section 8); alerts go to admin accounts unless `ALERT_EMAIL` is
   set; `HEALTHCHECK_PING_URL` (dead-man's switch for a VM-down case) is not configured yet.
   DB backup at `/srv/papersradar/data/backup-2026-12-23.db`, .env backup beside the .env.
-  Open: VM has a pending reboot for kernel/libc security updates (up 138 days); the nlm podcast
-  engine has been failing daily (Gemini "safety violations" / page timeouts); PR #1 (plain-text
-  briefing email, makoshark) reviewed, awaiting the owner's go-ahead.
+  PR #1 (plain-text briefing email, makoshark) merged and deployed the same day, plus a
+  spacing fix for two-digit pick numbers; HTML output verified byte-identical.
+  Podcast retired (owner decision 2026-12-23): `PODCAST_ENGINES=` on the VM, notebooklm-worker
+  service stopped and disabled; code, feed route and old episodes left in place. The owner's
+  briefing email now comes from the briefings stage like everyone else's. To bring it back:
+  set `PODCAST_ENGINES=anchor` and (for nlm) `systemctl enable --now notebooklm-worker`.
+  VM rebooted onto kernel 7.0.0-1020; unattended-upgrades now reboots automatically when an
+  update requires it, at 08:00 UTC (`/etc/apt/apt.conf.d/52unattended-upgrades-local`).
+  Free embedding endpoints on OpenRouter (only two exist, both Nvidia-hosted nemotron-3.5)
+  showed 0% uptime on the day; the paid fallback covers it until they recover.
+  Still open: `HEALTHCHECK_PING_URL` not configured; old-embedder vectors not purged.
 
 - 2026-09-17 (later): Repo made public and SOURCE_URL configured on the VM; see Open items.
 
