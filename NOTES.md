@@ -1,7 +1,7 @@
 # papersradar (Research Radar)
 
 ## Current status
-Live at papersradar.com on the Oracle Cloud VM. Last logged work 2026-09-04: generated paper summaries live end-to-end (see that entry's resume notes at the bottom). Repo public on GitHub since 2026-09-17 (AGPL-3.0); private from 2026-09-08, and only on this Mac before that.
+Live at papersradar.com on the Oracle Cloud VM. Revived 2026-12-23 after a two-week briefing outage (embedding model retired upstream; see the session log). Embedder is now `nemotron-3.5-embed-1b` with `EMBED_PAID_FALLBACK=1` on the VM, and a daily health check emails the admin account at 5:15am PT when anything is failing. Repo public on GitHub since 2026-09-17 (AGPL-3.0).
 
 ## Manuscript location
 Not applicable. Operational web service; no manuscript.
@@ -42,6 +42,24 @@ they are triaged.
 
 ## Session log
 *Entries below run oldest to newest (inherited from STATUS.md); new entries via /wrapup go at the top of this section, most recent first. This file was project_admin/STATUS.md until 2026-09-08.*
+
+- 2026-12-23: Outage diagnosed and fixed. OpenRouter retired `nvidia/nemotron-3-embed-1b`
+  on 2026-11-23; the embed stage stopped cleanly every morning (stage status "ok"), the judged
+  reserve ran out, and the last briefing went out 2026-12-08. Fix: embedder renamed and pointed
+  at the successor `nvidia/nemotron-3.5-embed-1b` (2048-d). Its `:free` endpoint was returning
+  "DEGRADED" on the day, so `EMBED_PAID_FALLBACK=1` (new knob, set on the VM) retries on the
+  paid endpoint of the same model, about $0.015 per million tokens from the unused $10
+  OpenRouter credit; it goes back to free by itself when the free endpoint recovers.
+  `stage_embed` now embeds only papers inside the 14-day shortlist window, newest first. All 7
+  onboarded users' seeds re-embedded; 14-day backfill run the same day. Old-embedder vectors
+  (286k rows) are still in the DB and unused; deleting them would shrink the 3.9 GB DB.
+  New: `pipeline/healthcheck.py` + `deploy/papersradar-healthcheck.{service,timer}` (5:15am PT,
+  installed on the VM, DEPLOY.md section 8); alerts go to admin accounts unless `ALERT_EMAIL` is
+  set; `HEALTHCHECK_PING_URL` (dead-man's switch for a VM-down case) is not configured yet.
+  DB backup at `/srv/papersradar/data/backup-2026-12-23.db`, .env backup beside the .env.
+  Open: VM has a pending reboot for kernel/libc security updates (up 138 days); the nlm podcast
+  engine has been failing daily (Gemini "safety violations" / page timeouts); PR #1 (plain-text
+  briefing email, makoshark) reviewed, awaiting the owner's go-ahead.
 
 - 2026-09-17 (later): Repo made public and SOURCE_URL configured on the VM; see Open items.
 
