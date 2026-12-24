@@ -1,12 +1,25 @@
 # papersradar (Research Radar)
 
 ## Current status
-Live at papersradar.com on the Oracle Cloud VM. Revived 2026-12-23 after a two-week briefing outage (embedding model retired upstream; see the session log). Embedder is now `nemotron-3.5-embed-1b` with `EMBED_PAID_FALLBACK=1` on the VM, and a daily health check emails the admin account at 5:15am PT when anything is failing. Repo public on GitHub since 2026-09-17 (AGPL-3.0).
+Live at papersradar.com on the Oracle Cloud VM. Revived 2026-12-23 after a two-week briefing outage (embedding model retired upstream; see the session log). Embedder is now `nemotron-3.5-embed-1b` with `EMBED_PAID_FALLBACK=1` on the VM, and a daily health check emails the admin account at 5:15am PT when anything is failing. Podcast is switched off (`PODCAST_ENGINES=` empty; code kept). The VM reboots itself for security updates at 08:00 UTC when needed. Repo public on GitHub since 2026-09-17 (AGPL-3.0).
 
 ## Manuscript location
 Not applicable. Operational web service; no manuscript.
 
 ## Open items
+
+### From 2026-12-23
+- Watch the first post-outage run (2026-12-24, 3am PT): briefings should go out to all due users,
+  and the 5:15am health check should stay silent. Check the raw source of a briefing to see
+  whether Brevo rewrites links in the new text/plain part.
+- OpenRouter's free `nemotron-3.5-embed-1b:free` endpoint was down (0% uptime); the paid
+  fallback is carrying embeds at about $0.02/day from the $10 credit. If it stays down for
+  weeks, consider Gemini embeddings or Cloudflare Workers AI (needs a full re-embed and a
+  ranking re-check).
+- Optional: set `HEALTHCHECK_PING_URL` (healthchecks.io or similar) so a dead VM or broken
+  outgoing mail is also reported.
+- Optional: purge the 286k unused `nemotron-3-embed-1b` rows from `paper_embeddings` and VACUUM
+  (DB is 3.9 GB); remove `/srv/papersradar/data/backup-2026-12-23.db` once things look stable.
 
 ### Pending: refresh docs/site-copy.md per-page quotes
 The 2026-09-17 tone rewrite (no "we", instructional tone) was applied directly in the templates;
