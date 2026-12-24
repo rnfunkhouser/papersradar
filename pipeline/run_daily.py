@@ -34,7 +34,7 @@ from app.config import cfg, log_dir
 from app import db as appdb
 from pipeline import gather, briefings, judging, providers, build_profile
 from pipeline.embedder import get_embedder, pack, paper_text, QuotaExceeded
-from pipeline.shortlist import shortlist_for_user
+from pipeline.shortlist import shortlist_for_user, WINDOW_DAYS
 
 log = logging.getLogger("papersradar.pipeline")
 
@@ -85,13 +85,21 @@ EMBED_DB_BATCH = 256      # papers loaded per outer loop (bounds memory)
 
 
 def stage_embed(con):
+    """Embed papers missing a vector under the active embedder. Only papers
+    still inside the shortlist window are embedded (older ones can never be
+    shortlisted), newest first, so an outage or an embedder switch backfills
+    two weeks of papers and not the whole corpus."""
     emb = get_embedder()
+    cutoff = (dt.date.today()
+              - dt.timedelta(days=WINDOW_DAYS)).isoformat()
     total = 0
     while True:
         rows = con.execute(
-            "SELECT id, title, abstract FROM papers WHERE abstract != '' AND id NOT IN "
-            "(SELECT paper_id FROM paper_embeddings WHERE embedder=?) LIMIT ?",
-            (emb.name, EMBED_DB_BATCH)).fetchall()
+            "SELECT id, title, abstract FROM papers WHERE abstract != '' "
+            "AND first_seen >= ? AND id NOT IN "
+            "(SELECT paper_id FROM paper_embeddings WHERE embedder=?) "
+            "ORDER BY first_seen DESC LIMIT ?",
+            (cutoff, emb.name, EMBED_DB_BATCH)).fetchall()
         if not rows:
             break
         try:

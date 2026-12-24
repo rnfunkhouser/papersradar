@@ -53,7 +53,7 @@ def _mk_user(con, email="u@example.com", shortlist_size=None):
     return appdb.get_user(con, user["id"])
 
 
-def _mk_seed(con, uid, vec, embedder="nemotron-3-embed-1b"):
+def _mk_seed(con, uid, vec, embedder="nemotron-3.5-embed-1b"):
     cur = con.execute(
         "INSERT INTO seeds(user_id, title, added_at) VALUES(?,?,?)",
         (uid, "seed", appdb.now()))
@@ -63,7 +63,7 @@ def _mk_seed(con, uid, vec, embedder="nemotron-3-embed-1b"):
     con.commit()
 
 
-def _mk_paper(con, key, vec=None, abstract="abs", embedder="nemotron-3-embed-1b"):
+def _mk_paper(con, key, vec=None, abstract="abs", embedder="nemotron-3.5-embed-1b"):
     cur = con.execute(
         "INSERT INTO papers(key, title, abstract, first_seen) VALUES(?,?,?,?)",
         (key, key, abstract, appdb.today()))

@@ -6,11 +6,16 @@ never corrupts existing data — shortlisting only compares same-embedder
 vectors, and a config flip + backfill run migrates cleanly.
 
 Active embedders:
-  nemotron-3-embed-1b   OpenRouter nvidia/nemotron-3-embed-1b:free (2048-d,
+  nemotron-3.5-embed-1b OpenRouter nvidia/nemotron-3.5-embed-1b:free (2048-d,
                         API, 64 texts/request, OPENROUTER_RPD req/day — 50 on
                         a plain free account, 1,000 once the account has ever
-                        bought $10 credits) — DEFAULT. Ported from the
-                        validated free_stack/api_embed.py.
+                        bought $10 credits) — DEFAULT. With
+                        EMBED_PAID_FALLBACK=1 a failing free endpoint falls
+                        back to the same model's paid endpoint (about $0.015
+                        per million tokens, drawn from account credits).
+                        Successor to nemotron-3-embed-1b, which OpenRouter
+                        retired on 2026-11-23; vectors stored under the old
+                        name are simply ignored.
   qwen3-embedding-0.6b  local sentence-transformers Qwen/Qwen3-Embedding-0.6B
                         (1024-d). NOT for the 1 GB server today — enable via
                         EMBEDDER= once the box has RAM for torch.
@@ -20,6 +25,7 @@ Vectors are L2-normalized float32.
 """
 from __future__ import annotations
 
+import io
 import json
 import math
 import ssl
@@ -48,12 +54,20 @@ def _normalize(v):
 
 
 class NemotronEmbedder:
-    name = "nemotron-3-embed-1b"
-    model_id = "nvidia/nemotron-3-embed-1b:free"
+    name = "nemotron-3.5-embed-1b"
+    model_id = "nvidia/nemotron-3.5-embed-1b:free"
+    paid_model_id = "nvidia/nemotron-3.5-embed-1b"   # same model, paid endpoint
     base = "https://openrouter.ai/api/v1"
     batch = 64
     rpm = 20
     _last = 0.0
+    _use_paid = False     # sticky for this instance once the free endpoint fails
+
+    @property
+    def paid_fallback(self) -> bool:
+        """EMBED_PAID_FALLBACK=1: when the free endpoint errors (retired,
+        degraded, 5xx), retry on the paid endpoint of the same model."""
+        return cfg("EMBED_PAID_FALLBACK").strip().lower() in ("1", "true", "yes")
 
     @property
     def rpd(self) -> int:
@@ -85,18 +99,24 @@ class NemotronEmbedder:
                     f"OpenRouter daily cap ({self.rpd} requests) reached — "
                     "the embed stage resumes tomorrow from the DB")
             chunk = [t if (t or "").strip() else " " for t in texts[i:i + self.batch]]
-            body = json.dumps({"model": self.model_id, "input": chunk}).encode()
-            req = urllib.request.Request(
-                self.base + "/embeddings", data=body, method="POST",
-                headers={"Authorization": f"Bearer {key}",
-                         "Content-Type": "application/json"})
             data = None
             for attempt in range(4):
+                model = self.paid_model_id if self._use_paid else self.model_id
+                body = json.dumps({"model": model, "input": chunk}).encode()
+                req = urllib.request.Request(
+                    self.base + "/embeddings", data=body, method="POST",
+                    headers={"Authorization": f"Bearer {key}",
+                             "Content-Type": "application/json"})
                 self._pace()
                 try:
                     with urllib.request.urlopen(req, timeout=120,
                                                 context=_ssl_ctx()) as r:
                         data = json.load(r)
+                    # OpenRouter can report an upstream failure in a 200 body
+                    if "data" not in data:
+                        raise urllib.error.HTTPError(
+                            req.full_url, 502, "error body", None,
+                            io.BytesIO(json.dumps(data).encode()))
                     break
                 except urllib.error.HTTPError as e:
                     if e.code in (401, 403):
@@ -115,7 +135,15 @@ class NemotronEmbedder:
                         detail = e.read().decode("utf-8", "replace")[:200]
                     except Exception:
                         pass
-                    providers._record("openrouter", False, f"HTTP {e.code} {detail}")
+                    providers._record("openrouter", False,
+                                      f"{model} HTTP {e.code} {detail}")
+                    if (not self._use_paid and self.paid_fallback
+                            and e.code != 429 and attempt < 3):
+                        print(f"[embed] free endpoint failed (HTTP {e.code}); "
+                              f"falling back to paid {self.paid_model_id}",
+                              file=sys.stderr)
+                        self._use_paid = True
+                        continue
                     raise QuotaExceeded(
                         f"OpenRouter /embeddings HTTP {e.code}: {detail}")
                 except Exception as e:
@@ -128,7 +156,9 @@ class NemotronEmbedder:
             if len(rows) != len(chunk):
                 raise QuotaExceeded("response count mismatch from /embeddings")
             out.extend(_normalize(d["embedding"]) for d in rows)
-            n = providers._record("openrouter", True, f"embeddings x{len(chunk)}")
+            n = providers._record(
+                "openrouter", True,
+                f"embeddings x{len(chunk)}" + (" (paid)" if self._use_paid else ""))
             print(f"[embed] openrouter request ok ({len(out)}/{len(texts)} texts; "
                   f"call #{n} today)", file=sys.stderr)
         return out
@@ -145,7 +175,7 @@ class LocalQwenEmbedder:
         except ImportError as e:
             raise RuntimeError(
                 "sentence-transformers/torch not installed — the local embedder "
-                "is reserved for a bigger server; keep EMBEDDER=nemotron-3-embed-1b"
+                "is reserved for a bigger server; keep EMBEDDER=nemotron-3.5-embed-1b"
             ) from e
         self._model = SentenceTransformer("Qwen/Qwen3-Embedding-0.6B")
 

@@ -106,7 +106,7 @@ the geographic-scope venue filter (§5).
 
 Module: `pipeline/embedder.py`. Every corpus paper with an abstract, and
 every seed, is embedded from the exact text `"title. abstract"` capped at
-2,000 characters. The active embedder is **nvidia/nemotron-3-embed-1b** via
+2,000 characters. The active embedder is **nvidia/nemotron-3.5-embed-1b** via
 OpenRouter (2,048 dimensions), called in batches of 64 texts per request,
 rate-paced, with a free-tier cap of 50 requests/day — if the cap is hit, the
 stage stops cleanly and resumes the next day from the database.

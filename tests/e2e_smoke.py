@@ -144,13 +144,13 @@ def test_e2e_signup_onboard_pipeline_dashboard(server, test_db):
         v = rng.normal(size=8)
         test_db.execute(
             "INSERT OR REPLACE INTO seed_embeddings(seed_id, embedder, dim, vector, "
-            "created_at) VALUES(?, 'nemotron-3-embed-1b', 8, ?, ?)",
+            "created_at) VALUES(?, 'nemotron-3.5-embed-1b', 8, ?, ?)",
             (r["id"], pack(v / np.linalg.norm(v)), appdb.now()))
     for r in test_db.execute("SELECT id FROM papers").fetchall():
         v = rng.normal(size=8)
         test_db.execute(
             "INSERT OR REPLACE INTO paper_embeddings(paper_id, embedder, dim, vector, "
-            "created_at) VALUES(?, 'nemotron-3-embed-1b', 8, ?, ?)",
+            "created_at) VALUES(?, 'nemotron-3.5-embed-1b', 8, ?, ?)",
             (r["id"], pack(v / np.linalg.norm(v)), appdb.now()))
     test_db.commit()
 

@@ -228,7 +228,7 @@ Switching embedders (the planned local Qwen3-Embedding-0.6B once the server
 has RAM) invalidates nothing destructively: new vectors are written under the
 new embedder name; shortlisting only ever compares vectors with the SAME
 embedder tag; old rows can be pruned later. `EMBEDDER` config selects the
-active one (`nemotron-3-embed-1b` today, 2048-d; `qwen3-embedding-0.6b`,
+active one (`nemotron-3.5-embed-1b` today, 2048-d; `qwen3-embedding-0.6b`,
 1024-d, when enabled).
 
 ## 4. Pipeline (plain CLI, cron/systemd-timer, sequential, nice'd)
