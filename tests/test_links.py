@@ -131,6 +131,9 @@ def test_email_truncated_abstract_links_full_summary(client, test_db):
     assert "<" not in text_out and "&rarr;" not in text_out
     assert all(len(l) <= briefings.TEXT_WIDTH
                for l in text_out.splitlines() if "://" not in l)
+    # two-digit pick numbers keep the space after the dot
+    ten = briefings.render_email_text(user, [rows[0]] * 10, appdb.today())
+    assert "\n10. " in ten and "10.L" not in ten
 
 
 def test_about_page_is_technical_first_with_methods_note(client):

@@ -240,7 +240,10 @@ def render_email_text(user, rows, date: str) -> str:
            wrap_text(f"{ctx['nice']} · {len(rows)} picks for {ctx['who']}"),
            ""]
     for n, c in enumerate(ctx["cards"], 1):
-        out.append(wrap_text(c["title"], ind).replace(ind, f"{n}.".ljust(len(ind)), 1))
+        out.append(textwrap.fill(
+            " ".join(c["title"].split()), width=TEXT_WIDTH,
+            initial_indent=f"{n}. ", subsequent_indent=ind,
+            break_long_words=False, break_on_hyphens=False))
         meta = " · ".join(x for x in (c["authors"], c["venue"], c["pub_date"]) if x)
         if meta:
             out.append(wrap_text(meta, ind))
