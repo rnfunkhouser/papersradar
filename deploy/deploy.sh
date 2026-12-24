@@ -26,8 +26,9 @@ ssh $SSH_OPTS "$HOST" "set -e
 "
 
 echo "==> restart web service"
-ssh $SSH_OPTS "$HOST" "sudo systemctl restart papersradar-web && sleep 2 \
+ssh $SSH_OPTS "$HOST" "sudo systemctl restart papersradar-web \
     && systemctl --no-pager --lines=0 status papersradar-web | head -5 \
-    && curl -fsS -o /dev/null -w 'local smoke: HTTP %{http_code}\n' http://127.0.0.1:8000/"
+    && curl -fsS -o /dev/null --retry 10 --retry-delay 2 --retry-connrefused \
+        -w 'local smoke: HTTP %{http_code}\n' http://127.0.0.1:8000/"
 
 echo "==> done. Public smoke: curl -I https://papersradar.com/"
