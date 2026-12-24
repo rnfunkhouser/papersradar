@@ -1,0 +1,9 @@
+[Unit]
+Description=Check Papers Radar health every morning, after the pipeline and the podcast retry
+
+[Timer]
+OnCalendar=*-*-* 05:15:00 America/Los_Angeles
+Persistent=true
+
+[Install]
+WantedBy=timers.target

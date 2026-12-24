@@ -1,0 +1,15 @@
+[Unit]
+Description=Papers Radar daily health check (emails the admin on problems)
+After=network.target
+
+[Service]
+Type=oneshot
+User=papersradar
+Group=papersradar
+WorkingDirectory=/srv/papersradar/app
+Environment=ENV_FILE=/srv/papersradar/.env
+ExecStart=/srv/papersradar/venv/bin/python3 -m pipeline.healthcheck
+# exit status 1 = problems found and reported; not a unit failure
+SuccessExitStatus=1
+MemoryMax=200M
+TimeoutStartSec=5min

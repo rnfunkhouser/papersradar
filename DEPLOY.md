@@ -176,3 +176,30 @@ Expected first-run behavior:
 
 Post-deploy check (spends exactly 3 LLM calls):
 `sudo -u papersradar /srv/papersradar/.venv/bin/python3 analysis/verify_coach_live.py`
+
+## 8. Daily health check
+
+`pipeline/healthcheck.py` runs at 5:15am Pacific, after the pipeline (3:00)
+and the podcast retry (4:30). It reads what the last run actually produced
+(stages can finish "ok" while doing nothing, as when an embedding model is
+retired upstream) and emails `ALERT_EMAIL`, or every admin account when that
+is empty, if anything is wrong. The email repeats daily until the problem
+clears. Install once:
+
+```bash
+cd /srv/papersradar/app
+sudo cp deploy/papersradar-healthcheck.service deploy/papersradar-healthcheck.timer \
+        /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now papersradar-healthcheck.timer
+```
+
+Run by hand: `sudo systemctl start papersradar-healthcheck` then
+`journalctl -u papersradar-healthcheck -n 20`; `--test` sends a test alert,
+`--no-email` only prints.
+
+The check runs on the VM, so it cannot report the VM being off or outgoing
+mail being broken. To cover that, create a free check at a dead-man's-switch
+service (healthchecks.io or similar, period 1 day, grace a few hours) and put
+its ping URL in `HEALTHCHECK_PING_URL`; the script fetches it after every
+clean check, and the outside service emails you when the pings stop.

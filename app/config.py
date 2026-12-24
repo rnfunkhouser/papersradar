@@ -25,6 +25,10 @@ _DEFAULTS = {
     # 1 = when the free embedding endpoint fails, use the same model's paid
     # endpoint (needs OpenRouter credits; roughly $0.02/day at 3,000 papers).
     "EMBED_PAID_FALLBACK": "0",
+    # pipeline/healthcheck.py: alert recipients (comma-separated; empty = all
+    # admin accounts) and an optional URL fetched after every clean check.
+    "ALERT_EMAIL": "",
+    "HEALTHCHECK_PING_URL": "",
     # OpenRouter free-model requests/day. 50 on a plain free account; a
     # one-time $10 credit purchase permanently raises the account's cap to
     # 1,000 — set OPENROUTER_RPD=1000 in .env on such accounts. Enforced for
