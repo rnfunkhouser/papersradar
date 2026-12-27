@@ -12,7 +12,8 @@ exit codes.
 
 Checks: the daily run happened and every stage finished; each paper source is
 answering; the embed stage was not stopped by a provider failure; every user
-had papers queued for judging and all of them were judged; briefings were built; the ranking still finds hidden seed papers;
+had papers queued for judging and all of them were judged; briefings were built; full text was
+fetched for some of the briefed papers; the ranking still finds hidden seed papers;
 podcast engines; the public site answers; disk space; a long-pending reboot.
 
 Provider errors by themselves are not reported. Free tiers refuse requests all
@@ -46,6 +47,7 @@ MAX_RUN_AGE_H = 26        # the daily timer fires every 24h
 # the pipeline is normally done before 4:30
 STAGES_AFTER_GATHER = ("embed", "shortlist-judge", "briefings", "summaries")
 OPENALEX_MAX_ERROR_SHARE = 0.10
+FULLTEXT_MIN_PAPERS = 10
 DISK_MAX_PCT = 90
 REBOOT_NAG_DAYS = 14
 REBOOT_FLAG = Path("/var/run/reboot-required")
@@ -136,6 +138,15 @@ def check_pipeline(con) -> list[str]:
         if n_users and not _detail(brief).get("users_with_items"):
             problems.append("The last briefings stage built a briefing for "
                             "nobody.")
+
+    ft = _latest(con, "fulltext")
+    if ft and ft["status"] == "ok":
+        d = _detail(ft)
+        # about 4 in 10 briefed papers have free full text
+        if d.get("papers", 0) >= FULLTEXT_MIN_PAPERS and not d.get("fetched"):
+            problems.append(f"No full text could be fetched for any of "
+                            f"{d['papers']} briefed papers, so every summary was "
+                            f"written from the abstract alone.")
 
     pod = _latest(con, "podcast")
     if pod and pod["status"] == "ok":

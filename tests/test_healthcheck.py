@@ -188,3 +188,58 @@ def test_openalex_key_is_sent_to_openalex_only(monkeypatch):
         assert "Authorization" not in openalex._headers(url)
     monkeypatch.setenv("OPENALEX_API_KEY", "")
     assert "Authorization" not in openalex._headers("https://api.openalex.org/works")
+
+
+def test_no_full_text_at_all_is_reported(test_db):
+    _healthy(test_db)
+    _run(test_db, "fulltext", {"papers": 4, "fetched": 0})       # too few to judge
+    assert healthcheck.check_pipeline(test_db) == []
+    _run(test_db, "fulltext", {"papers": 20, "fetched": 0})
+    assert "No full text" in " ".join(healthcheck.check_pipeline(test_db))
+
+
+def _rec(doi, abstract):
+    return {"doi": doi, "title": "A study of online political talk", "type": "article",
+            "language": "en", "date": appdb.today(), "abstract": abstract}
+
+
+def test_abstract_that_arrives_later_makes_the_paper_new(test_db):
+    from pipeline import gather
+    assert gather.insert_new(test_db, [_rec("10.1/a", ""), _rec("10.1/b", "Old text.")]) == 2
+    test_db.execute("UPDATE papers SET first_seen='2026-01-01'")
+    stats = {}
+    assert gather.insert_new(test_db, [_rec("10.1/a", "We study talk."),
+                                       _rec("10.1/b", "New text.")], stats) == 0
+    assert stats["filled"] == 1
+    rows = {r["key"]: r for r in test_db.execute("SELECT * FROM papers")}
+    assert rows["10.1/a"]["abstract"] == "We study talk."
+    assert rows["10.1/a"]["first_seen"] == appdb.today()
+    assert rows["10.1/b"]["abstract"] == "Old text."             # never overwritten
+    assert rows["10.1/b"]["first_seen"] == "2026-01-01"
+
+
+def test_recheck_looks_up_papers_at_30_and_60_days_only(test_db, monkeypatch):
+    import datetime as dt
+    import urllib.parse
+    from pipeline import gather
+    for n in (29, 30, 60):
+        gather.insert_new(test_db, [_rec(f"10.1/d{n}", "")])
+        test_db.execute("UPDATE papers SET first_seen=? WHERE key=?", (
+            (dt.date.today() - dt.timedelta(days=n)).isoformat(), f"10.1/d{n}"))
+    test_db.commit()
+    asked = []
+
+    def fake(url, log=None):
+        asked.append(urllib.parse.unquote(url))
+        return {"results": [
+            {"doi": "https://doi.org/10.1/D30", "title": "A study of online political talk",
+             "type": "article", "language": "en", "publication_date": appdb.today(),
+             "abstract_inverted_index": {"We": [0], "study": [1], "talk.": [2]}},
+            {"doi": "https://doi.org/10.1/d60", "title": "A study of online political talk",
+             "type": "article", "language": "en", "publication_date": appdb.today()}]}
+    monkeypatch.setattr(gather.openalex, "get_json", fake)
+    monkeypatch.setattr(gather.time, "sleep", lambda s: None)
+    assert gather.recheck_abstracts(test_db) == 1
+    assert len(asked) == 1 and "10.1/d30" in asked[0] and "10.1/d29" not in asked[0]
+    assert test_db.execute("SELECT abstract FROM papers WHERE key='10.1/d30'"
+                           ).fetchone()["abstract"] == "We study talk."

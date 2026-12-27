@@ -72,7 +72,7 @@ so a paper missed one day gets more chances):
    union of all users' concepts (deduplicated; concepts shared by more users
    are paged first), filtered server-side to
    `type:article, language:en`, newest first, up to **2,400 works per concept**
-   per run, skipping issue dates more than 90 days ahead. Paging past the
+   per run, skipping issue dates more than a year ahead. Paging past the
    first 200 results needs a free OpenAlex API key.
 2. **arXiv** — the newest submissions in categories `cs.CY`, `cs.SI`,
    `cs.CL` (computers & society, social networks, computational language),
@@ -90,13 +90,20 @@ Every candidate then passes the **noise filter** (`gather.keep()`):
 - English-language records only (when the source declares a language);
 - scholarly types only: `article`, `preprint`, `posted-content`;
 - titles shorter than 4 words are discarded (fragments, notices);
-- publication dates more than 90 days in the future are discarded (metadata
-  errors).
+- publication dates more than a year in the future are discarded (metadata
+  errors). Nearer future dates are normal: they are issue dates, and the paper
+  is usually online already.
 
 **Identity and dedupe:** a paper's key is its DOI (lowercased) or, if it has
 none, its normalized title. Inserts are `INSERT OR IGNORE` against that key,
 so re-running Gathering is idempotent and papers arriving via multiple routes
 (a concept query and a priority journal, say) are stored once.
+
+**Missing abstracts:** a paper without an abstract is stored but never ranked.
+Abstracts often arrive later, so the daily gather fills them in when it sees
+the paper again (two weeks), and papers still without one are looked up again
+30 and 60 days after they were first seen. A paper whose abstract arrives is
+treated as new that day.
 
 Finally, any newly-seen venue IDs are batch-enriched from the OpenAlex
 sources API — that's where a venue's country code comes from, which powers

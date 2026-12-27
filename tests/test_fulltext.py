@@ -117,30 +117,19 @@ def test_negative_cache_prevents_refetch(test_db, ft_stub, monkeypatch):
     assert fetch_fulltext.fetch_one(test_db, p, "2026-08-31") == "none"
 
 
-def test_run_scopes_to_podcast_users(test_db, ft_stub):
+def test_run_covers_every_user_with_the_podcast_off(test_db, ft_stub, monkeypatch):
     from app import db as appdb
     from pipeline import fetch_fulltext
-    os.environ["PODCAST_ENGINES"] = "anchor"
-    try:
+    monkeypatch.setenv("PODCAST_ENGINES", "")
+    for i, email in enumerate(("p@x.com", "n@x.com")):
+        uid = appdb.ensure_user(test_db, email)["id"]
+        p = _paper(test_db, f"e{i}", oa_url=f"https://arxiv.org/abs/2501.{i}")
         test_db.execute(
-            "INSERT INTO users(email, created_at, onboarded_at, podcast_enabled) "
-            "VALUES('p@x.com', ?, ?, 1)", (appdb.now(), appdb.now()))
-        test_db.execute(
-            "INSERT INTO users(email, created_at, onboarded_at, podcast_enabled) "
-            "VALUES('n@x.com', ?, ?, 0)", (appdb.now(), appdb.now()))
-        u_pod = appdb.get_user_by_email(test_db, "p@x.com")
-        u_no = appdb.get_user_by_email(test_db, "n@x.com")
-        p1 = _paper(test_db, "e1", oa_url="https://arxiv.org/abs/2501.9")
-        p2 = _paper(test_db, "e2", oa_url="https://arxiv.org/abs/2501.10")
-        for uid, pid in ((u_pod["id"], p1["id"]), (u_no["id"], p2["id"])):
-            test_db.execute(
-                "INSERT INTO briefing_items(user_id, date, paper_id, rank, fit) "
-                "VALUES(?,?,?,1,8)", (uid, "2026-08-31", pid))
-        test_db.commit()
-        out = fetch_fulltext.run(test_db, "2026-08-31")
-        assert out["papers"] == 1 and out["fetched"] == 1
-    finally:
-        os.environ.pop("PODCAST_ENGINES", None)
+            "INSERT INTO briefing_items(user_id, date, paper_id, rank, fit) "
+            "VALUES(?,?,?,1,8)", (uid, "2026-08-31", p["id"]))
+    test_db.commit()
+    out = fetch_fulltext.run(test_db, "2026-08-31")
+    assert out["papers"] == 2 and out["fetched"] == 2
 
 
 def test_extract_text_html(test_db, ft_stub):

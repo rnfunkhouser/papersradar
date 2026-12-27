@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Full-text stage: fetch OPEN-ACCESS full text for papers briefed today to
-podcast-enabled users, so podcast scripts are grounded in the actual paper
-instead of the abstract (ported from the single-user system's
+any user, so summaries (and podcast scripts, when the podcast is on) are
+grounded in the actual paper instead of the abstract (ported from the single-user system's
 fetch_fulltext.py, 2026-07).
 
 Open-access routes only (no library-proxy automation — publisher licenses
@@ -147,17 +147,14 @@ def fetch_one(con, paper, date: str) -> str:
 
 
 def papers_for_date(con, date: str):
-    """Papers briefed on `date` to any podcast-enabled user (deduped)."""
+    """Papers briefed on `date` to any user (deduped)."""
     return con.execute(
         "SELECT DISTINCT p.* FROM briefing_items b "
-        "JOIN users u ON u.id = b.user_id AND u.podcast_enabled=1 "
         "JOIN papers p ON p.id = b.paper_id WHERE b.date=?", (date,)).fetchall()
 
 
 def run(con, date: str | None = None) -> dict:
     date = date or appdb.today()
-    if not cfg("PODCAST_ENGINES").strip():
-        return {"date": date, "skipped": "PODCAST_ENGINES empty"}
     papers = papers_for_date(con, date)
     got = miss = 0
     for p in papers:
@@ -170,7 +167,7 @@ def run(con, date: str | None = None) -> dict:
     return summary
 
 
-# --- text extraction (used by the podcast script writer) ---------------------
+# --- text extraction (used by summaries and the podcast) ---------------------
 
 EXTRACT_MAX_CHARS = 28_000        # keeps a 5-8 paper day inside judge-size context
 

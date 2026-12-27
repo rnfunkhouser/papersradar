@@ -18,7 +18,7 @@ Stages (sequential, 1 GB RAM budget — nothing runs in parallel):
   shortlist-judge  per user: cosine shortlist -> batched-8 LLM judge -> judgments
   briefings        per user due today: briefing_items + email digest (podcast
                    users' emails are deferred to the podcast stage)
-  fulltext         OA full text for papers briefed to podcast users
+  fulltext         OA full text for briefed papers (grounds the summaries)
   summaries        generated prose summary per briefed paper (dashboard card)
   podcast          episodes (anchor/nlm engines) + deferred emails w/ status
 

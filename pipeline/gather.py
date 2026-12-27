@@ -26,8 +26,14 @@ OPENALEX_PER_PAGE = 200
 OPENALEX_FIELDS = ("id,doi,title,display_name,primary_location,authorships,"
                    "publication_date,created_date,type,language,"
                    "abstract_inverted_index,concepts,cited_by_count,open_access")
-# journals list papers under future issue dates, up to a year out
-MAX_FUTURE_DAYS = 90
+# Journals list papers under future issue dates, but the paper is normally
+# online already, so the date says little. What matters is having an abstract
+# (nothing is ranked without one); a year out only catches metadata errors.
+MAX_FUTURE_DAYS = 365
+# Papers saved without an abstract are looked up again at these ages (days).
+# Before that, the daily gather sees them again anyway (GATHER_WINDOW_DAYS).
+# Measured 2026-12-27: 29% have one after 45 days, 36% after 90.
+ABSTRACT_RECHECK_DAYS = (30, 60)
 ARXIV_CATS = ["cs.CY", "cs.SI", "cs.CL"]
 ARXIV_MAX = 120
 OSF_PROVIDERS = ("socarxiv", "psyarxiv")
@@ -237,8 +243,44 @@ def harvest_osf(since: str, logs: dict | None = None) -> list[dict]:
 
 # --- persistence -------------------------------------------------------------
 
-def insert_new(con, records: list[dict]) -> int:
-    """Dedupe within batch + against papers.key; insert only new rows."""
+def _fill_abstract(con, key: str, abstract: str) -> int:
+    """Give a paper saved without an abstract the one that has since arrived.
+    It counts as first seen today, so it gets the full shortlist window."""
+    return con.execute(
+        "UPDATE papers SET abstract=?, first_seen=? WHERE key=? AND abstract=''",
+        (abstract, appdb.today(), key)).rowcount
+
+
+def recheck_abstracts(con, log: dict | None = None) -> int:
+    """Look up papers that still had no abstract 30 and 60 days after they
+    were first seen. Returns how many have one now."""
+    base = cfg("OPENALEX_BASE").rstrip("/")
+    days = [(dt.date.today() - dt.timedelta(days=n)).isoformat()
+            for n in ABSTRACT_RECHECK_DAYS]
+    # "," and "|" separate values in an OpenAlex filter
+    keys = {r["doi"].lower(): r["key"] for r in con.execute(
+        "SELECT key, doi FROM papers WHERE abstract='' AND doi != '' AND "
+        f"first_seen IN ({','.join('?' * len(days))})", days).fetchall()
+        if not re.search(r"[,|]", r["doi"])}
+    dois, filled = list(keys), 0
+    for i in range(0, len(dois), 50):
+        chunk = urllib.parse.quote("|".join(dois[i:i + 50]))
+        data = openalex.get_json(
+            f"{base}/works?filter=doi:{chunk}&per-page=50"
+            f"&select={OPENALEX_FIELDS}", log=log)
+        for w in (data or {}).get("results") or []:
+            rec = openalex.parse_work(w)
+            key = keys.get(rec["doi"].lower())
+            if key and rec["abstract"] and keep(rec):
+                filled += _fill_abstract(con, key, rec["abstract"])
+        con.commit()
+        time.sleep(0.2)
+    return filled
+
+
+def insert_new(con, records: list[dict], stats: dict | None = None) -> int:
+    """Dedupe within batch + against papers.key; insert only new rows. A known
+    paper that had no abstract gets it filled in (counted in stats)."""
     seen_batch: set[str] = set()
     n = 0
     for rec in records:
@@ -261,6 +303,10 @@ def insert_new(con, records: list[dict]) -> int:
              json.dumps(rec.get("concept_ids", [])),
              json.dumps(rec.get("countries", [])), appdb.today()))
         n += cur.rowcount
+        if not cur.rowcount and rec.get("abstract"):
+            filled = _fill_abstract(con, k, rec["abstract"])
+            if stats is not None:
+                stats["filled"] = stats.get("filled", 0) + filled
     con.commit()
     return n
 
@@ -275,21 +321,24 @@ def run(con, since: str | None = None) -> dict:
     # what each source returned before filtering, and what failed: the health
     # check reads this, since a source that stops answering is not an error here
     logs: dict[str, dict] = {"openalex": {}, "arxiv": {}}
+    stats: dict = {}
     n_oa = fetched = 0
     for recs in harvest_openalex(concepts, since, log=logs["openalex"]):
         fetched += len(recs)
-        n_oa += insert_new(con, recs)
+        n_oa += insert_new(con, recs, stats)
     ax = harvest_arxiv(since, log=logs["arxiv"])
-    n_ax = insert_new(con, ax)
-    n_osf = insert_new(con, harvest_osf(since, logs))
+    n_ax = insert_new(con, ax, stats)
+    n_osf = insert_new(con, harvest_osf(since, logs), stats)
     pj = harvest_priority_journals(con, since, log=logs["openalex"])
-    n_pj = insert_new(con, pj)
+    n_pj = insert_new(con, pj, stats)
+    n_late = recheck_abstracts(con, log=logs["openalex"])
     logs["openalex"]["fetched"] = fetched + len(pj)
     logs["arxiv"]["fetched"] = len(ax)
     n_src = enrich_sources(con)
     summary = {"since": since, "concepts": len(concepts),
                "new_openalex": n_oa, "new_arxiv": n_ax, "new_osf": n_osf,
                "new_priority_journal": n_pj, "sources_enriched": n_src,
+               "abstracts_filled": stats.get("filled", 0) + n_late,
                "sources": logs}
     print(f"[gather] {summary}", file=sys.stderr)
     return summary
