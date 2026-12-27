@@ -157,6 +157,7 @@ def stub_api():
     os.environ["OPENALEX_BASE"] = base
     os.environ["ZOTERO_BASE"] = base
     os.environ["ARXIV_BASE"] = base      # stub 404s -> sources return empty
+    os.environ["CROSSREF_BASE"] = base
     os.environ["OSF_BASE"] = base
     yield base
     server.shutdown()

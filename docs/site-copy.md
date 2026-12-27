@@ -833,7 +833,7 @@
 > The recommended way to connect Zotero is a **public group library**, which needs no API key at all. If you instead provide a private read-only API key, it is **encrypted at rest** and **never displayed again** — not to you, not in any page. You can disconnect at any time.
 
 **Panel — What leaves our server:**
-> To compute your briefing, **paper titles and abstracts** and **your research-interest text** are sent to third-party LLM APIs — **Groq, Google Gemini, and OpenRouter**. No other personal data is sent: not your email address, not your name, not your click history. Paper metadata itself comes from public scholarly indexes (OpenAlex, arXiv, OSF preprint servers).
+> To compute your briefing, **paper titles and abstracts** and **your research-interest text** are sent to third-party LLM APIs — **Groq, Google Gemini, and OpenRouter**. No other personal data is sent: not your email address, not your name, not your click history. Paper metadata itself comes from public scholarly indexes (OpenAlex, arXiv, OSF preprint servers, Crossref).
 
 **Panel — No tracking, no selling:**
 > We run **no third-party analytics or trackers** — every asset on this site is served from our own server, and the only logs are the click logs described above, used to make your briefings better. We **never sell or share your data** with anyone.

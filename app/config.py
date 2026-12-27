@@ -42,6 +42,8 @@ _DEFAULTS = {
                           # any open-source wording (never claim it falsely)
     "OPENALEX_MAILTO": "admin@papersradar.com",
     "OPENALEX_API_KEY": "",
+    "PAID_OVERFLOW_DAILY_USD": "0",
+    "CROSSREF_BASE": "https://api.crossref.org",
     "OPENALEX_BASE": "https://api.openalex.org",
     "ZOTERO_BASE": "https://api.zotero.org",
     "ARXIV_BASE": "https://export.arxiv.org",

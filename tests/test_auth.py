@@ -103,3 +103,25 @@ def test_link_get_does_not_consume_token(client, test_db):
     r = client.get(f"/auth/{token}")                     # and GET now refused too
     assert r.status_code == 400
     assert client.get("/auth/bogus").status_code == 400
+
+
+def test_trap_field_blocks_without_sending(client, monkeypatch):
+    from app import routes_public
+    monkeypatch.setattr(routes_public.mailer, "send_magic_link",
+                        lambda *a: pytest.fail("a link was sent"))
+    r = client.post("/login", data={"email": "bot@x.org", "leave_blank": "hello"})
+    assert r.status_code == 400 and "admin@papersradar.com" in r.text
+    form = client.get("/login").text
+    assert 'name="leave_blank" tabindex="-1" autocomplete="off"' in form
+
+
+def test_new_address_cap_never_blocks_existing_users(test_db, monkeypatch):
+    from app import auth, db
+    monkeypatch.setattr(auth, "NEW_ADDRESSES_PER_DAY", 2)
+    db.ensure_user(test_db, "member@x.org")
+    auth.check_rate_limit(test_db, "n1@x.org", "1.1.1.1")
+    auth.check_rate_limit(test_db, "n2@x.org", "1.1.1.2")
+    with pytest.raises(auth.RateLimited):
+        auth.check_rate_limit(test_db, "n3@x.org", "1.1.1.3")
+    auth.check_rate_limit(test_db, "n1@x.org", "1.1.1.1")        # asking again is fine
+    auth.check_rate_limit(test_db, "member@x.org", "1.1.1.4")

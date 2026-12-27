@@ -265,6 +265,8 @@ CREATE TABLE IF NOT EXISTS email_ingest (
 # Additive migrations for existing databases (CREATE TABLE IF NOT EXISTS never
 # adds columns). Applied on connect; each is a no-op once present.
 MIGRATIONS = [
+    ("provider_usage", "cost_usd",
+     "ALTER TABLE provider_usage ADD COLUMN cost_usd REAL DEFAULT 0"),
     # structured research-interest onboarding (2026-08): repeatable topic
     # entries + explicit exclusions, kept alongside the legacy paragraph
     ("users", "interest_flavors_json",
@@ -488,18 +490,27 @@ def upsert_source(con, src: dict) -> None:
          (src.get("country_code") or "").upper(), src.get("type", ""), now()))
 
 
-def record_provider(con, provider: str, ok: bool, detail: str = "") -> int:
-    """Bump today's counter for a provider; returns ok_count so far today."""
+def record_provider(con, provider: str, ok: bool, detail: str = "",
+                    cost: float = 0.0) -> int:
+    """Bump today's counter (and US dollars spent) for a provider; returns
+    ok_count so far today."""
     con.execute(
-        "INSERT INTO provider_usage(date, provider, ok_count, err_count, last_detail, last_ts) "
-        "VALUES(?,?,?,?,?,?) ON CONFLICT(date, provider) DO UPDATE SET "
+        "INSERT INTO provider_usage(date, provider, ok_count, err_count, last_detail, last_ts, "
+        "cost_usd) VALUES(?,?,?,?,?,?,?) ON CONFLICT(date, provider) DO UPDATE SET "
         "ok_count = ok_count + excluded.ok_count, err_count = err_count + excluded.err_count, "
+        "cost_usd = cost_usd + excluded.cost_usd, "
         "last_detail = excluded.last_detail, last_ts = excluded.last_ts",
-        (today(), provider, 1 if ok else 0, 0 if ok else 1, detail[:200], now()))
+        (today(), provider, 1 if ok else 0, 0 if ok else 1, detail[:200], now(), cost))
     con.commit()
     row = con.execute("SELECT ok_count FROM provider_usage WHERE date=? AND provider=?",
                       (today(), provider)).fetchone()
     return row["ok_count"] if row else 0
+
+
+def provider_cost_today(con, provider: str) -> float:
+    row = con.execute("SELECT cost_usd FROM provider_usage WHERE date=? AND provider=?",
+                      (today(), provider)).fetchone()
+    return row["cost_usd"] if row else 0.0
 
 
 def provider_calls_today(con, provider: str) -> int:

@@ -25,13 +25,14 @@
   <div class="panel">
     <h3>Provider quota — today</h3>
     <div class="tablewrap"><table>
-      <tr><th>provider</th><th>ok</th><th>errors</th><th>daily cap</th><th>last</th></tr>
+      <tr><th>provider</th><th>ok</th><th>errors</th><th>daily cap</th><th>cost</th><th>last</th></tr>
       {% for p in usage %}
       <tr><td>{{ p.provider }}</td><td>{{ p.ok_count }}</td><td>{{ p.err_count }}</td>
           <td>{{ caps.get(p.provider, '—') }}</td>
+          <td>{{ '$%.3f' % p.cost_usd if p.cost_usd else '—' }}</td>
           <td>{{ p.last_ts[11:16] }} · {{ p.last_detail[:60] }}</td></tr>
       {% endfor %}
-      {% if not usage %}<tr><td colspan="5">No provider calls yet today.</td></tr>{% endif %}
+      {% if not usage %}<tr><td colspan="6">No provider calls yet today.</td></tr>{% endif %}
     </table></div>
   </div>
 

@@ -243,3 +243,20 @@ def test_recheck_looks_up_papers_at_30_and_60_days_only(test_db, monkeypatch):
     assert len(asked) == 1 and "10.1/d30" in asked[0] and "10.1/d29" not in asked[0]
     assert test_db.execute("SELECT abstract FROM papers WHERE key='10.1/d30'"
                            ).fetchone()["abstract"] == "We study talk."
+
+
+def test_psyarxiv_comes_from_crossref(test_db, monkeypatch):
+    from pipeline import gather
+    item = {"title": ["Talking across political lines online"], "author": [
+        {"given": "Ada", "family": "Author"}], "posted": {"date-parts": [[2026, 12, 5]]},
+        "abstract": "<jats:title>Abstract</jats:title><jats:p>We study talk &amp; trust "
+                    "in the online setting.</jats:p>"}
+    monkeypatch.setattr(gather.openalex, "get_json", lambda url, log=None: {
+        "message": {"items": [{**item, "DOI": "10.31234/ABC_v1"},
+                              {**item, "DOI": "10.31234/abc"}]}})
+    log = {}
+    recs = gather.harvest_psyarxiv("2026-12-01", log)
+    assert log["fetched"] == 2
+    assert recs[0]["abstract"] == "We study talk & trust in the online setting."
+    assert recs[0]["date"] == "2026-12-05" and recs[0]["authors"] == ["Ada Author"]
+    assert gather.insert_new(test_db, recs) == 1                  # one paper, two DOIs

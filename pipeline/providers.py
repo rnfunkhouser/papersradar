@@ -43,6 +43,13 @@ PROVIDERS = [
      "model": "openai/gpt-oss-120b",
      "rpm": 30, "rpd": 1000,
      "tpm": 8000},                 # tokens/minute; one judge call uses 5-7k
+    # the same model as Groq, bought through OpenRouter when Groq is out of free
+    # tokens for the day; stops at PAID_OVERFLOW_DAILY_USD (default 0 = off)
+    {"name": "paid-overflow",
+     "base": "https://openrouter.ai/api/v1",
+     "env": "OPENROUTER_API_KEY",
+     "model": "openai/gpt-oss-120b",
+     "rpm": 60, "rpd": 10000, "paid": True},
     {"name": "gemini",
      "base": "https://generativelanguage.googleapis.com/v1beta/openai",
      "env": "GEMINI_API_KEY",
@@ -64,6 +71,21 @@ def provider_rpd(p: dict) -> int:
         from app.config import cfg_int
         return cfg_int("OPENROUTER_RPD")
     return p["rpd"]
+
+
+def daily_budget() -> float:
+    try:
+        return float(cfg("PAID_OVERFLOW_DAILY_USD") or 0)
+    except ValueError:
+        return 0.0                    # unreadable setting: never spend
+
+
+def _cost(data: dict | None, need: int) -> float:
+    """What a paid call cost, as OpenRouter reports it. When it does not say
+    (or the call died and may still be billed), a deliberately high estimate,
+    so the daily cap errs toward stopping early."""
+    cost = ((data or {}).get("usage") or {}).get("cost")
+    return float(cost) if cost is not None else (need * 0.2 + 3000 * 0.6) / 1e6
 
 
 class ProvidersUnavailable(Exception):
@@ -103,8 +125,8 @@ def calls_today(provider: str) -> int:
     return appdb.provider_calls_today(_con(), provider)
 
 
-def _record(provider: str, ok: bool, detail: str = "") -> int:
-    return appdb.record_provider(_con(), provider, ok, detail)
+def _record(provider: str, ok: bool, detail: str = "", cost: float = 0.0) -> int:
+    return appdb.record_provider(_con(), provider, ok, detail, cost)
 
 
 def _pace(p: dict) -> None:
@@ -228,6 +250,10 @@ def chat(system: str, user: str, model: str | None = None,
         if _OUT_TODAY.get(p["name"]) == appdb.today():
             errors.append(f"{p['name']}: out of quota for today")
             continue
+        if p.get("paid") and (appdb.provider_cost_today(_con(), p["name"])
+                              >= daily_budget()):
+            errors.append(f"{p['name']}: off, or daily budget used")
+            continue
         rpd = provider_rpd(p)
         if calls_today(p["name"]) >= rpd:
             errors.append(f"{p['name']}: daily cap ({rpd}) reached")
@@ -278,7 +304,8 @@ def chat(system: str, user: str, model: str | None = None,
                     continue
                 break
             except Exception as e:                       # timeout / network
-                _record(p["name"], False, f"{type(e).__name__}: {e}")
+                _record(p["name"], False, f"{type(e).__name__}: {e}",
+                        _cost(None, need) if p.get("paid") else 0.0)
                 errors.append(f"{p['name']}: {type(e).__name__}")
                 if attempt + 1 < ATTEMPTS_PER_PROVIDER:
                     time.sleep(5.0)
@@ -290,7 +317,8 @@ def chat(system: str, user: str, model: str | None = None,
             msg = (data.get("choices") or [{}])[0].get("message", {})
             out = (msg.get("content") or msg.get("reasoning_content")
                    or msg.get("reasoning") or "").strip()
-            n = _record(p["name"], True, f"model={mdl}")
+            n = _record(p["name"], True, f"model={mdl}",
+                        _cost(data, need) if p.get("paid") else 0.0)
             print(f"[providers] {p['name']} served call (#{n} today, model {mdl})",
                   file=sys.stderr)
             return out, p["name"]

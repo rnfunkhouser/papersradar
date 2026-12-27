@@ -35,8 +35,9 @@ MAX_FUTURE_DAYS = 365
 # Measured 2026-12-27: 29% have one after 45 days, 36% after 90.
 ABSTRACT_RECHECK_DAYS = (30, 60)
 ARXIV_CATS = ["cs.CY", "cs.SI", "cs.CL"]
-ARXIV_MAX = 120
-OSF_PROVIDERS = ("socarxiv", "psyarxiv")
+ARXIV_MAX = 400           # three categories submit up to ~200 a day
+OSF_PROVIDERS = ("socarxiv",)
+PSYARXIV_PREFIX = "10.31234"
 OSF_MAX_PER_PROVIDER = 800
 
 NOISE_TITLE = re.compile(
@@ -208,8 +209,7 @@ def harvest_osf(since: str, logs: dict | None = None) -> list[dict]:
     logs = {} if logs is None else logs
     for prov in OSF_PROVIDERS:
         log = logs.setdefault(prov, {})
-        venue = {"socarxiv": "SocArXiv (preprint)",
-                 "psyarxiv": "PsyArXiv (preprint)"}[prov]
+        venue = {"socarxiv": "SocArXiv (preprint)"}[prov]
         osf_base = cfg("OSF_BASE", "https://api.osf.io").rstrip("/")
         url = (osf_base + "/v2/preprints/?filter[provider]=" + prov
                + "&filter[date_published][gte]=" + since
@@ -238,6 +238,41 @@ def harvest_osf(since: str, logs: dict | None = None) -> list[dict]:
             url = (d.get("links") or {}).get("next")
         log["fetched"] = pulled
         print(f"[gather] {prov}: {pulled} preprints", file=sys.stderr)
+    return out
+
+
+def harvest_psyarxiv(since: str, log: dict | None = None) -> list[dict]:
+    """PsyArXiv left OSF on 2026-12-03. Every preprint still gets a DOI, and
+    Crossref returns those with abstracts, whatever platform hosts them."""
+    log = {} if log is None else log
+    data = openalex.get_json(
+        f"{cfg('CROSSREF_BASE').rstrip('/')}/works?filter=prefix:{PSYARXIV_PREFIX},"
+        f"from-posted-date:{since}&rows=1000&sort=created&order=desc"
+        f"&select=DOI,title,abstract,author,posted,resource"
+        f"&mailto={urllib.parse.quote(cfg('OPENALEX_MAILTO'))}", log=log)
+    items = ((data or {}).get("message") or {}).get("items") or []
+    out = []
+    for w in items:
+        # each version has its own DOI (..._v2) next to the preprint's
+        doi = re.sub(r"_v\d+$", "", (w.get("DOI") or "").lower())
+        parts = ((w.get("posted") or {}).get("date-parts") or [[]])[0]
+        date = "-".join(f"{n:02d}" for n in parts) if len(parts) == 3 else since
+        abstract = re.sub(r"<jats:title>.*?</jats:title>|<[^>]+>", " ",
+                          w.get("abstract") or "", flags=re.S)
+        out.append({
+            "source": "psyarxiv", "doi": doi,
+            "title": openalex.clean_text(" ".join(w.get("title") or []).strip()),
+            "venue": "PsyArXiv (preprint)",
+            "authors": [openalex.clean_text(
+                f"{a.get('given', '')} {a.get('family', '')}".strip())
+                for a in w.get("author") or []],
+            "date": date, "created": date, "type": "preprint",
+            "abstract": openalex.cap_abstract(re.sub(r"\s+", " ", abstract)),
+            "concept_ids": [], "countries": [],
+            "oa_url": f"https://doi.org/{doi}",
+        })
+    log["fetched"] = len(items)
+    print(f"[gather] psyarxiv: {len(items)} records", file=sys.stderr)
     return out
 
 
@@ -329,6 +364,8 @@ def run(con, since: str | None = None) -> dict:
     ax = harvest_arxiv(since, log=logs["arxiv"])
     n_ax = insert_new(con, ax, stats)
     n_osf = insert_new(con, harvest_osf(since, logs), stats)
+    n_osf += insert_new(con, harvest_psyarxiv(
+        since, logs.setdefault("psyarxiv", {})), stats)
     pj = harvest_priority_journals(con, since, log=logs["openalex"])
     n_pj = insert_new(con, pj, stats)
     n_late = recheck_abstracts(con, log=logs["openalex"])

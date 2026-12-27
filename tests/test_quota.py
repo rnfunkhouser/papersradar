@@ -290,3 +290,29 @@ def test_embed_stage_accepts_a_past_range(test_db, monkeypatch):
                         "VALUES(?,?,?,?)", (key, key, "abs", key))
     test_db.commit()
     assert run_daily.stage_embed(test_db, "2026-01-02", "2026-01-05")["embedded"] == 1
+
+
+def test_paid_overflow_follows_groq_and_stops_at_the_daily_budget(test_db, monkeypatch):
+    _only(monkeypatch, "groq", "openrouter")
+    monkeypatch.setattr(providers, "_pace", lambda p: None)
+    monkeypatch.setenv("PAID_OVERFLOW_DAILY_USD", "0.25")
+    providers._OUT_TODAY["groq"] = appdb.today()
+    monkeypatch.setattr(providers, "_post_json", lambda *a, **k: {
+        "choices": [{"message": {"content": "ok"}}], "usage": {"cost": 0.10}})
+    served = [providers.chat("s", "u")[1] for _ in range(4)]
+    assert served == ["paid-overflow"] * 3 + ["openrouter"]      # 0.30 >= 0.25
+    assert appdb.provider_cost_today(test_db, "paid-overflow") == pytest.approx(0.30)
+
+
+def test_paid_overflow_is_off_by_default_and_counts_unreported_costs(test_db, monkeypatch):
+    _only(monkeypatch, "openrouter")
+    monkeypatch.setattr(providers, "_pace", lambda p: None)
+    monkeypatch.setattr(providers, "_post_json", lambda *a, **k: {
+        "choices": [{"message": {"content": "ok"}}]})
+    monkeypatch.delenv("PAID_OVERFLOW_DAILY_USD", raising=False)
+    assert providers.chat("s", "u")[1] == "openrouter"
+    monkeypatch.setenv("PAID_OVERFLOW_DAILY_USD", "oops")
+    assert providers.chat("s", "u")[1] == "openrouter"
+    monkeypatch.setenv("PAID_OVERFLOW_DAILY_USD", "0.25")
+    assert providers.chat("s", "u")[1] == "paid-overflow"
+    assert appdb.provider_cost_today(test_db, "paid-overflow") > 0

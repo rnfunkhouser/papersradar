@@ -22,7 +22,7 @@ def _paper(con, key, doi, oa_url, source):
 
 def test_preprint_sources_match_gather():
     from pipeline import gather
-    assert PREPRINT_SOURCES == set(gather.OSF_PROVIDERS) | {"arxiv"}
+    assert PREPRINT_SOURCES == set(gather.OSF_PROVIDERS) | {"arxiv", "psyarxiv"}
 
 
 def test_outbound_url_orderings():

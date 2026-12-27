@@ -31,8 +31,17 @@ def login_form(request: Request):
 
 
 @router.post("/login")
-def login_submit(request: Request, email: str = Form("")):
+def login_submit(request: Request, email: str = Form(""),
+                 leave_blank: str = Form("")):
     email = email.strip().lower()
+    if leave_blank.strip():
+        # invisible field: people never see it, form-filling bots complete it.
+        # Say so plainly in case a browser extension ever fills it for someone.
+        log.info("login form: trap field filled, no link sent (%s)", client_ip(request))
+        return render(request, "login.html",
+                      {"error": "That request looked automated, so no link was sent. "
+                                "Please try again, or write to admin@papersradar.com.",
+                       "email": email}, status_code=400)
     if not auth.valid_email(email):
         return render(request, "login.html",
                       {"error": "That doesn't look like an email address.",

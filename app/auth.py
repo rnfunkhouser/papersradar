@@ -22,6 +22,9 @@ SESSION_TTL_DAYS = 90
 RATE_PER_EMAIL = 5          # login requests per email per window
 RATE_PER_IP = 30            # per client IP per window
 RATE_WINDOW_MIN = 15
+# sign-in links per day to addresses that have no account, all visitors together:
+# bots have been using the form to mail strangers. Existing users never count.
+NEW_ADDRESSES_PER_DAY = 60
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -50,6 +53,16 @@ def check_rate_limit(con, email: str, ip: str) -> None:
                        (ip, cutoff)).fetchone()["c"]
     if n_email >= RATE_PER_EMAIL or n_ip >= RATE_PER_IP:
         raise RateLimited(f"too many login attempts — wait {RATE_WINDOW_MIN} minutes")
+    if not db.get_user_by_email(con, email):
+        day = (dt.datetime.now() - dt.timedelta(days=1)).isoformat()
+        n_new = con.execute(
+            "SELECT COUNT(DISTINCT email) c FROM login_attempts WHERE ts>=? "
+            "AND email != ? AND email NOT IN (SELECT email FROM users)",
+            (day, email)).fetchone()["c"]
+        if n_new >= NEW_ADDRESSES_PER_DAY:
+            raise RateLimited("new sign-ups are paused for today because of "
+                              "unusual traffic. Please try again tomorrow, or "
+                              "write to admin@papersradar.com")
     con.execute("INSERT INTO login_attempts(email, ip, ts) VALUES(?,?,?)",
                 (email, ip, db.now()))
     con.commit()

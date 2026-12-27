@@ -174,7 +174,8 @@ class NemotronEmbedder:
             # free-model cap the chat fallback depends on
             n = providers._record(
                 "openrouter-paid" if self._use_paid else "openrouter", True,
-                f"embeddings x{len(chunk)}" + (" (paid)" if self._use_paid else ""))
+                f"embeddings x{len(chunk)}" + (" (paid)" if self._use_paid else ""),
+                (data.get("usage") or {}).get("cost") or 0.0)
             print(f"[embed] openrouter request ok ({len(out)}/{len(texts)} texts; "
                   f"call #{n} today)", file=sys.stderr)
         return out

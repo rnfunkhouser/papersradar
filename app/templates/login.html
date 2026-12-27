@@ -11,6 +11,11 @@
       <label for="email">Email address</label>
       <input type="email" id="email" name="email" value="{{ email }}"
              placeholder="you@university.edu" required autofocus>
+      <div class="trap" aria-hidden="true">
+        <label for="leave_blank">Leave this field blank</label>
+        <input type="text" id="leave_blank" name="leave_blank" tabindex="-1" autocomplete="off"
+               data-1p-ignore data-lpignore="true" data-bwignore="true">
+      </div>
       <button class="btn btn-lg" type="submit" style="margin-top:16px">Email me a sign-in link</button>
     </form>
     <p class="hint" style="margin-top:14px">Sign-in links work once. After you confirm

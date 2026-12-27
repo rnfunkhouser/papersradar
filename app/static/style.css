@@ -415,3 +415,6 @@ main { position: relative; z-index: 1; }
 /* landing CTA sits over the bottom arcs */
 .cta-band { margin-bottom: -8px; }
 section.wrap:last-of-type { padding-bottom: 26px; }
+
+/* sign-in form trap field: off screen for people, present for bots */
+.trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }

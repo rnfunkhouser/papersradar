@@ -76,9 +76,9 @@ so a paper missed one day gets more chances):
    first 200 results needs a free OpenAlex API key.
 2. **arXiv** — the newest submissions in categories `cs.CY`, `cs.SI`,
    `cs.CL` (computers & society, social networks, computational language),
-   up to 120 per run.
-3. **OSF preprints** — SocArXiv and PsyArXiv, up to 800 per provider per
-   run.
+   up to 400 per run.
+3. **Other preprints** — SocArXiv from OSF, up to 800 per run, and PsyArXiv
+   from Crossref (it left OSF on 2026-12-03), up to 1,000 DOIs per run.
 4. **Priority journals** — every user-chosen journal is additionally queried
    directly (up to **100 works per journal** per run), because a flagship
    journal's new issue may fall entirely outside the concept-derived queries.
@@ -207,6 +207,10 @@ parse, and unparseable rows are marked failed (they simply return to a future
 shortlist) rather than guessed at. The batched-8 format was validated against
 the single-user system's one-paper-per-call judge: 5/5 identical top picks on
 the same corpus.
+
+**Paid overflow.** When Groq's free daily tokens run out, the same model is
+used through OpenRouter's paid endpoint until `PAID_OVERFLOW_DAILY_USD` is
+spent for the day (default 0, meaning never); then the free fallbacks take over.
 
 **Providers.** Calls go through a router that tries, in order: **Groq**
 (`openai/gpt-oss-120b` — the validated primary), **Gemini Flash**,
