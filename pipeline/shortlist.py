@@ -22,26 +22,50 @@ from pipeline.embedder import unpack
 
 NEAREST_K = 3
 CONTRAST_W = 0.3
+CHUNK = 2048               # papers handled at a time
 WINDOW_DAYS = 14           # papers eligible for a user's shortlist
 
 
 def relevance_scores(paper_mat, seed_mat, nearest_k: int = NEAREST_K,
                      contrast_w: float = CONTRAST_W):
     """paper_mat (n×d) and seed_mat (m×d), rows L2-normalized ->
-    length-n relevance array."""
+    length-n relevance array. Works through the papers in chunks, so paper_mat
+    may be float16 (see _load_pool) without ever being copied whole."""
     import numpy as np
-    paper_mat = np.asarray(paper_mat, dtype=np.float32)
+    paper_mat = np.asarray(paper_mat)
     seed_mat = np.asarray(seed_mat, dtype=np.float32)
-    sims = paper_mat @ seed_mat.T                       # n×m cosine matrix
-    k = min(nearest_k, sims.shape[1])
-    topk = np.sort(sims, axis=1)[:, -k:]
-    base = topk.mean(axis=1)
-    centroid = paper_mat.mean(axis=0)
+    starts = range(0, len(paper_mat), CHUNK)
+
+    def chunk(i):
+        return paper_mat[i:i + CHUNK].astype(np.float32)
+    k = min(nearest_k, len(seed_mat))
+    centroid = sum(chunk(i).sum(axis=0, dtype=np.float64) for i in starts)
     norm = np.linalg.norm(centroid)
-    if norm > 0 and contrast_w:
-        centroid = centroid / norm
-        base = base - contrast_w * (paper_mat @ centroid)
+    centroid = (centroid / norm if norm > 0 else centroid).astype(np.float32)
+    base = np.empty(len(paper_mat), dtype=np.float32)
+    for i in starts:
+        part = chunk(i)
+        sims = part @ seed_mat.T                        # n×m cosine matrix
+        base[i:i + CHUNK] = (np.sort(sims, axis=1)[:, -k:].mean(axis=1)
+                             - contrast_w * (part @ centroid))
     return base
+
+
+def _load_pool(cursor, n: int):
+    """(id, source_id, vector) rows -> (ids, source ids, n×d matrix). Rows are
+    read in chunks and kept as float16: two weeks can be 60,000+ papers, about
+    250 MB this way and over 1 GB as float32 plus the raw rows. The rounding
+    (about 0.0001 per score) is far below the differences that decide ranks."""
+    import numpy as np
+    ids, sources, mat = [], [], None
+    while rows := cursor.fetchmany(CHUNK):
+        part_ids, part = _load_matrix([(r["id"], r["vector"]) for r in rows])
+        if mat is None:
+            mat = np.empty((n, part.shape[1]), dtype=np.float16)
+        mat[len(ids):len(ids) + len(part)] = part
+        ids += part_ids
+        sources += [r["source_id"] for r in rows]
+    return ids, sources, mat
 
 
 def _load_matrix(rows):
@@ -51,8 +75,7 @@ def _load_matrix(rows):
     mat = np.vstack([unpack(r[1]) for r in rows])
     norms = np.linalg.norm(mat, axis=1, keepdims=True)
     norms[norms == 0] = 1.0
-    mat /= norms               # in place: the pool is ~250 MB on a 1 GB server
-    return ids, mat
+    return ids, mat / norms
 
 
 def _user_row_get(user, key):
@@ -111,19 +134,21 @@ def shortlist_for_user(con, user, embedder_name: str | None = None,
         geo_sql = (" AND p.source_id NOT IN (SELECT id FROM sources "
                    "WHERE country_code != '' AND country_code NOT IN "
                    f"({placeholders}))")
-    paper_rows = con.execute(
-        "SELECT p.id, p.source_id, pe.vector FROM papers p "
+    pool_sql = (
+        " FROM papers p "
         "JOIN paper_embeddings pe ON pe.paper_id = p.id AND pe.embedder=? "
         "WHERE p.first_seen >= ? AND substr(p.first_seen, 1, 10) <= ? "
         "AND p.abstract != '' "
         "AND p.id NOT IN (SELECT paper_id FROM judgments "
-        "                 WHERE user_id=? AND profile_version=?)" + geo_sql,
-        (embedder_name, cutoff, until, user["id"], version)
-        + (tuple(BROAD_WEST_COUNTRIES) if geo_sql else ())).fetchall()
-    if not paper_rows:
+        "                 WHERE user_id=? AND profile_version=?)" + geo_sql)
+    args = ((embedder_name, cutoff, until, user["id"], version)
+            + (tuple(BROAD_WEST_COUNTRIES) if geo_sql else ()))
+    n = con.execute("SELECT COUNT(*) c" + pool_sql, args).fetchone()["c"]
+    if not n:
         return []
 
-    ids, mat = _load_matrix([(r["id"], r["vector"]) for r in paper_rows])
+    ids, sources, mat = _load_pool(con.execute(
+        "SELECT p.id, p.source_id, pe.vector" + pool_sql, args), n)
     _, seeds = _load_matrix([(r["seed_id"], r["vector"]) for r in seed_rows])
     rel = relevance_scores(mat, seeds)
     order = sorted(range(len(ids)), key=lambda i: -float(rel[i]))
@@ -138,7 +163,7 @@ def shortlist_for_user(con, user, embedder_name: str | None = None,
         floor = float(np.percentile(
             np.asarray(rel, dtype=np.float32),
             cfg_int("PRIORITY_JOURNAL_MIN_REL_PCTL")))
-        src_by_id = {r["id"]: r["source_id"] for r in paper_rows}
+        src_by_id = dict(zip(ids, sources))
         cap = cfg_int("PRIORITY_JOURNAL_MAX_PER_USER")
         extra = [i for i in order[size:]
                  if src_by_id[ids[i]] in pj_sources and float(rel[i]) >= floor]

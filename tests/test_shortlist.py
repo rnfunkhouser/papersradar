@@ -113,3 +113,19 @@ def test_shortlist_embedder_mismatch_is_empty(test_db):
     _mk_seed(test_db, user["id"], _unit([1, 0, 0]).tolist(), embedder="other-model")
     _mk_paper(test_db, "p", _unit([1, 0, 0]).tolist())
     assert shortlist_for_user(test_db, user) == []         # never mixes embedders
+
+
+def test_chunked_half_precision_ranking_matches_the_plain_formula():
+    rng = np.random.default_rng(0)
+    shared = rng.normal(size=64)
+    papers = rng.normal(size=(5000, 64)) + 0.5 * shared
+    papers = (papers / np.linalg.norm(papers, axis=1, keepdims=True)).astype(np.float32)
+    seeds = papers[:20] + 0.05 * rng.normal(size=(20, 64))
+    seeds = (seeds / np.linalg.norm(seeds, axis=1, keepdims=True)).astype(np.float32)
+    centroid = papers.mean(axis=0)
+    expected = (np.sort(papers @ seeds.T, axis=1)[:, -3:].mean(axis=1)
+                - 0.3 * papers @ (centroid / np.linalg.norm(centroid)))
+    got = relevance_scores(papers.astype(np.float16), seeds)
+    assert np.abs(got - expected).max() < 5e-4
+    top = set(np.argsort(-expected)[:40])
+    assert len(top & set(np.argsort(-got)[:40])) >= 39
