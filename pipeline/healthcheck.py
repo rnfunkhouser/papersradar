@@ -10,9 +10,9 @@ exit codes.
     python3 -m pipeline.healthcheck --no-email # check and print only
     python3 -m pipeline.healthcheck --test     # send a test alert email
 
-Checks: the daily run happened; no stage errored or hung; the embed stage was
-not stopped by a provider failure; papers were queued for judging and all of
-them judged; briefings were built; the ranking still finds hidden seed papers;
+Checks: the daily run happened and every stage finished; each paper source is
+answering; the embed stage was not stopped by a provider failure; every user
+had papers queued for judging and all of them were judged; briefings were built; the ranking still finds hidden seed papers;
 podcast engines; the public site answers; disk space; a long-pending reboot.
 
 Provider errors by themselves are not reported. Free tiers refuse requests all
@@ -42,7 +42,10 @@ from app import db as appdb
 from app import mailer
 
 MAX_RUN_AGE_H = 26        # the daily timer fires every 24h
-HUNG_AFTER_H = 5          # daily unit times out at 4h
+# stages that must finish after the day's gather; the check runs at 5:15am and
+# the pipeline is normally done before 4:30
+STAGES_AFTER_GATHER = ("embed", "shortlist-judge", "briefings", "summaries")
+OPENALEX_MAX_ERROR_SHARE = 0.10
 DISK_MAX_PCT = 90
 REBOOT_NAG_DAYS = 14
 REBOOT_FLAG = Path("/var/run/reboot-required")
@@ -88,9 +91,17 @@ def check_pipeline(con) -> list[str]:
         if r["status"] == "error":
             problems.append(f"Stage '{r['stage']}' failed at {r['started_at']}: "
                             f"{(r['detail'] or '')[:300]}")
-        elif r["status"] == "running" and _age_hours(r["started_at"]) > HUNG_AFTER_H:
+        elif r["status"] == "running":
             problems.append(f"Stage '{r['stage']}' started at {r['started_at']} "
-                            f"and never finished.")
+                            f"and has not finished.")
+    if gather["status"] == "ok":
+        for stage in STAGES_AFTER_GATHER:
+            row = _latest(con, stage)
+            if not row or row["id"] < gather["id"]:
+                problems.append(f"Stage '{stage}' did not run after the last "
+                                f"gather ({gather['started_at']}); the pipeline "
+                                f"was probably stopped partway.")
+    problems += check_sources(con)
 
     embed = _latest(con, "embed")
     if embed and embed["status"] == "ok":
@@ -108,6 +119,11 @@ def check_pipeline(con) -> list[str]:
         if users and not any(u.get("queued") for u in users):
             problems.append("No papers were queued for judging for any user "
                             "(usually means nothing new was embedded).")
+        elif users:
+            for u in users:
+                if not u.get("queued"):
+                    problems.append(f"No papers were queued for {u.get('user')} "
+                                    f"({u.get('note') or 'seeds not embedded?'}).")
         for u in users:
             if u.get("queued") and u.get("judged", 0) < u["queued"]:
                 problems.append(f"Judge finished only {u.get('judged', 0)} of "
@@ -128,6 +144,28 @@ def check_pipeline(con) -> list[str]:
                 if str(status).startswith("error"):
                     problems.append(f"Podcast engine '{eng}' failed for "
                                     f"{u.get('user')}: {str(status)[:200]}")
+    return problems
+
+
+def check_sources(con) -> list[str]:
+    """A source that refuses requests or returns nothing leaves gather "ok".
+    One bad day is normal for the preprint servers, so those need two."""
+    runs = con.execute("SELECT * FROM pipeline_runs WHERE stage='gather' AND "
+                       "status='ok' ORDER BY id DESC LIMIT 2").fetchall()
+    logs = [_detail(r).get("sources") or {} for r in runs]
+    if not logs:
+        return []
+    problems = []
+    oa = logs[0].get("openalex") or {}
+    if oa.get("errors", 0) > OPENALEX_MAX_ERROR_SHARE * oa.get("requests", 0):
+        problems.append(f"OpenAlex, the main paper source, failed "
+                        f"{oa['errors']} of {oa['requests']} requests, so papers "
+                        f"are being missed. Last: {oa.get('last_error', '')}")
+    for name, log in logs[0].items():
+        if len(logs) == 2 and not log.get("fetched") and name in logs[1] \
+                and not logs[1][name].get("fetched"):
+            problems.append(f"Paper source '{name}' returned nothing two runs in "
+                            f"a row. {log.get('last_error', '')}".strip())
     return problems
 
 

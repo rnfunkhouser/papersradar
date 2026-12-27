@@ -10,6 +10,7 @@ import json
 import re
 import ssl
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -40,15 +41,27 @@ def _ssl_ctx():
         return ssl.create_default_context()
 
 
-def get_json(url: str, tries: int = 3, pause: float = 1.0):
+def get_json(url: str, tries: int = 3, pause: float = 1.0,
+             log: dict | None = None):
+    """Fetch JSON, or None after `tries` failures. A caller that passes `log`
+    gets the failure recorded there (requests, errors, last_error), because
+    None alone looks the same as "no more results"."""
+    if log is not None:
+        log["requests"] = log.get("requests", 0) + 1
     for attempt in range(tries):
         try:
             req = urllib.request.Request(
                 url, headers={"User-Agent": f"papersradar ({cfg('OPENALEX_MAILTO')})"})
             with urllib.request.urlopen(req, timeout=30, context=_ssl_ctx()) as r:
                 return json.load(r)
-        except Exception:
+        except Exception as e:
             if attempt + 1 == tries:
+                if log is not None:
+                    log["errors"] = log.get("errors", 0) + 1
+                    body = ""
+                    if isinstance(e, urllib.error.HTTPError):
+                        body = " " + e.read(200).decode("utf-8", "replace")
+                    log["last_error"] = f"{type(e).__name__}: {e}{body}"[:250]
                 return None
             time.sleep(pause * (attempt + 1))
     return None

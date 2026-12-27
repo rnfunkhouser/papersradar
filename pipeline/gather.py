@@ -76,7 +76,8 @@ def union_concepts(con) -> list[str]:
     return [c for c, _ in sorted(counts.items(), key=lambda kv: -kv[1])]
 
 
-def _page_works(filter_extra: str, since: str, cap: int) -> list[dict]:
+def _page_works(filter_extra: str, since: str, cap: int,
+                log: dict | None = None) -> list[dict]:
     """Cursor-page one /works filter query, newest first, up to `cap`."""
     base = cfg("OPENALEX_BASE").rstrip("/")
     mailto = urllib.parse.quote(cfg("OPENALEX_MAILTO"))
@@ -87,7 +88,7 @@ def _page_works(filter_extra: str, since: str, cap: int) -> list[dict]:
                f"{filter_extra},type:article,language:en"
                f"&per-page={OPENALEX_PER_PAGE}&sort=publication_date:desc"
                f"&cursor={urllib.parse.quote(cursor)}&mailto={mailto}")
-        data = openalex.get_json(url)
+        data = openalex.get_json(url, log=log)
         if not data:
             break
         results = data.get("results", [])
@@ -101,12 +102,13 @@ def _page_works(filter_extra: str, since: str, cap: int) -> list[dict]:
 
 
 def harvest_openalex(concepts: list[str], since: str,
-                     max_per_concept: int | None = None) -> list[dict]:
+                     max_per_concept: int | None = None,
+                     log: dict | None = None) -> list[dict]:
     cap = max_per_concept or cfg_int("OPENALEX_MAX_PER_CONCEPT")
     out = []
     for cid in concepts:
         short = cid.rsplit("/", 1)[-1]
-        out.extend(_page_works(f"concepts.id:{short}", since, cap))
+        out.extend(_page_works(f"concepts.id:{short}", since, cap, log))
     return out
 
 
@@ -116,14 +118,15 @@ def priority_journal_ids(con) -> list[str]:
         "SELECT DISTINCT source_id FROM priority_journals ORDER BY source_id")]
 
 
-def harvest_priority_journals(con, since: str) -> list[dict]:
+def harvest_priority_journals(con, since: str,
+                              log: dict | None = None) -> list[dict]:
     """Recent works from every user's priority journals. These may sit outside
     the concept-derived queries entirely, so they are fetched explicitly and
     deduped into the shared corpus like any other source."""
     cap = cfg_int("OPENALEX_MAX_PER_JOURNAL")
     out = []
     for sid in priority_journal_ids(con):
-        out.extend(_page_works(f"primary_location.source.id:{sid}", since, cap))
+        out.extend(_page_works(f"primary_location.source.id:{sid}", since, cap, log))
     return out
 
 
@@ -145,17 +148,21 @@ def enrich_sources(con) -> int:
     return n
 
 
-def harvest_arxiv(since: str) -> list[dict]:
+def harvest_arxiv(since: str, log: dict | None = None) -> list[dict]:
     import urllib.request
     cat_q = "+OR+".join(f"cat:{c}" for c in ARXIV_CATS)
     base = cfg("ARXIV_BASE", "https://export.arxiv.org").rstrip("/")
     url = (f"{base}/api/query?search_query=({cat_q})"
            f"&start=0&max_results={ARXIV_MAX}&sortBy=submittedDate&sortOrder=descending")
+    log = {} if log is None else log
+    log["requests"] = log.get("requests", 0) + 1
     try:
         with urllib.request.urlopen(url, timeout=30) as r:
             xml = r.read().decode("utf-8", "replace")
     except Exception as e:
         print(f"[gather] arxiv failed ({e}) — non-fatal", file=sys.stderr)
+        log["errors"] = log.get("errors", 0) + 1
+        log["last_error"] = f"{type(e).__name__}: {e}"[:250]
         return []
     out = []
     for entry in re.findall(r"<entry>(.*?)</entry>", xml, re.S):
@@ -178,9 +185,11 @@ def harvest_arxiv(since: str) -> list[dict]:
     return out
 
 
-def harvest_osf(since: str) -> list[dict]:
+def harvest_osf(since: str, logs: dict | None = None) -> list[dict]:
     out = []
+    logs = {} if logs is None else logs
     for prov in OSF_PROVIDERS:
+        log = logs.setdefault(prov, {})
         venue = {"socarxiv": "SocArXiv (preprint)",
                  "psyarxiv": "PsyArXiv (preprint)"}[prov]
         osf_base = cfg("OSF_BASE", "https://api.osf.io").rstrip("/")
@@ -189,7 +198,7 @@ def harvest_osf(since: str) -> list[dict]:
                + "&page[size]=100&sort=-date_published")
         pulled = 0
         while url and pulled < OSF_MAX_PER_PROVIDER:
-            d = openalex.get_json(url)
+            d = openalex.get_json(url, log=log)
             if not d:
                 break
             for r in d.get("data", []):
@@ -209,6 +218,7 @@ def harvest_osf(since: str) -> list[dict]:
                 })
             pulled += len(d.get("data", []))
             url = (d.get("links") or {}).get("next")
+        log["fetched"] = pulled
         print(f"[gather] {prov}: {pulled} preprints", file=sys.stderr)
     return out
 
@@ -250,14 +260,22 @@ def run(con, since: str | None = None) -> dict:
         days = 14 if not has_any else cfg_int("GATHER_WINDOW_DAYS")
         since = (dt.date.today() - dt.timedelta(days=days)).isoformat()
     concepts = union_concepts(con)
-    recs = harvest_openalex(concepts, since)
+    # what each source returned before filtering, and what failed: the health
+    # check reads this, since a source that stops answering is not an error here
+    logs: dict[str, dict] = {"openalex": {}, "arxiv": {}}
+    recs = harvest_openalex(concepts, since, log=logs["openalex"])
     n_oa = insert_new(con, recs)
-    n_ax = insert_new(con, harvest_arxiv(since))
-    n_osf = insert_new(con, harvest_osf(since))
-    n_pj = insert_new(con, harvest_priority_journals(con, since))
+    ax = harvest_arxiv(since, log=logs["arxiv"])
+    n_ax = insert_new(con, ax)
+    n_osf = insert_new(con, harvest_osf(since, logs))
+    pj = harvest_priority_journals(con, since, log=logs["openalex"])
+    n_pj = insert_new(con, pj)
+    logs["openalex"]["fetched"] = len(recs) + len(pj)
+    logs["arxiv"]["fetched"] = len(ax)
     n_src = enrich_sources(con)
     summary = {"since": since, "concepts": len(concepts),
                "new_openalex": n_oa, "new_arxiv": n_ax, "new_osf": n_osf,
-               "new_priority_journal": n_pj, "sources_enriched": n_src}
+               "new_priority_journal": n_pj, "sources_enriched": n_src,
+               "sources": logs}
     print(f"[gather] {summary}", file=sys.stderr)
     return summary

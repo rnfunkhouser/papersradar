@@ -142,6 +142,7 @@ def stage_shortlist_judge(con, since=None, until=None):
             "SELECT * FROM users WHERE onboarded_at IS NOT NULL").fetchall():
         prof = appdb.get_profile(con, user["id"])
         if not prof:
+            out.append({"user": user["email"], "queued": 0, "note": "no profile"})
             continue
         # [(paper_id, relevance)]
         shortlisted = shortlist_for_user(con, user, since=since, until=until)

@@ -183,7 +183,9 @@ Post-deploy check (spends exactly 3 LLM calls):
 and the podcast retry (4:30). It reads what the last run actually produced
 (stages can finish "ok" while doing nothing, as when an embedding model is
 retired upstream) and emails `ALERT_EMAIL`, or every admin account when that
-is empty, if anything is wrong. The email repeats daily until the problem
+is empty, if anything is wrong: a stage that failed or never ran, a paper
+source that stopped answering, papers left unjudged, or a ranking that no
+longer finds hidden seed papers. Retried provider errors are not reported. The email repeats daily until the problem
 clears. Install once:
 
 ```bash

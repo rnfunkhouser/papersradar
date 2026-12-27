@@ -22,6 +22,7 @@ def _healthy(con):
     _run(con, "shortlist-judge", {"users": [{"user": "a@x.org", "queued": 40,
                                              "judged": 40}]})
     _run(con, "briefings", {"users_with_items": 1})
+    _run(con, "summaries", {"written": 1, "pending": 0})
 
 
 def test_healthy_run_has_no_problems(test_db):
@@ -121,3 +122,57 @@ def test_alert_goes_to_admins_or_alert_email(test_db, monkeypatch):
     assert healthcheck.send_alert(test_db, ["thing <broke>"]) == 2
     assert [s[0] for s in sent] == ["ops@x.org", "me@x.org"]
     assert "1 problem" in sent[0][1] and "thing <broke>" in sent[0][2]
+
+
+def test_pipeline_stopped_partway_is_reported(test_db):
+    """Yesterday's rows must not stand in for stages that never ran today."""
+    _healthy(test_db)
+    _run(test_db, "gather", {"new_openalex": 10})
+    _run(test_db, "embed", {"embedder": "x", "embedded": 10})
+    text = " ".join(healthcheck.check_pipeline(test_db))
+    assert "'shortlist-judge' did not run" in text and "'briefings' did not run" in text
+    assert "'embed'" not in text
+
+
+def test_unfinished_stage_is_reported(test_db):
+    _healthy(test_db)
+    _run(test_db, "summaries", {}, status="running")
+    assert "'summaries'" in " ".join(healthcheck.check_pipeline(test_db))
+
+
+def test_one_user_without_queue_is_reported(test_db):
+    _healthy(test_db)
+    _run(test_db, "shortlist-judge", {"users": [
+        {"user": "a@x.org", "queued": 40, "judged": 40},
+        {"user": "b@x.org", "queued": 0, "note": "no profile"}]})
+    problems = healthcheck.check_pipeline(test_db)
+    assert len(problems) == 1 and "b@x.org (no profile)" in problems[0]
+
+
+def test_failing_or_empty_sources_are_reported(test_db):
+    ok = {"requests": 100, "fetched": 900}
+    _run(test_db, "gather", {"sources": {"openalex": ok, "arxiv": {"fetched": 0}}})
+    assert healthcheck.check_sources(test_db) == []              # one bad day
+    _run(test_db, "gather", {"sources": {
+        "openalex": {"requests": 100, "errors": 50, "fetched": 900,
+                     "last_error": "HTTP 401 key required"},
+        "arxiv": {"fetched": 0}}})
+    text = " ".join(healthcheck.check_sources(test_db))
+    assert "50 of 100" in text and "401" in text
+    assert "'arxiv' returned nothing two runs" in text
+
+
+def test_gather_records_failed_requests(test_db, monkeypatch):
+    from app import openalex
+    from pipeline import gather
+
+    def refuse(*a, **k):
+        raise OSError("refused")
+    monkeypatch.setattr(openalex.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(openalex.time, "sleep", lambda s: None)
+    monkeypatch.setattr(gather, "union_concepts", lambda con: ["C1", "C2"])
+    src = gather.run(test_db)["sources"]
+    assert src["openalex"]["requests"] == src["openalex"]["errors"] == 2
+    assert "refused" in src["openalex"]["last_error"]
+    assert src["arxiv"]["errors"] == 1 and src["arxiv"]["fetched"] == 0
+    assert src["psyarxiv"]["fetched"] == 0
