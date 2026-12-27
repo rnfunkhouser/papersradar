@@ -297,7 +297,7 @@ account on a fresh install; the admin then onboards through the normal wizard.
 
 | budget | free/day | spent on | capacity |
 |---|---|---|---|
-| OpenAlex (keyless) | ~100k req | gathering (shared) + seed lookups | ~200–400 req/day — never the bound |
+| OpenAlex (free API key) | 10,000 req | gathering (shared) + seed lookups | ~1,000 req/day at 121 concepts |
 | OpenRouter embeddings | 50 req (1,000 if account ever bought $10 credits) | corpus embedding, 64 texts/req, shared | 3,200 texts/day (64k with credits). Typical daily new corpus 1–3k papers → fits; overflow resumes next day |
 | Groq chat (~1,000 req) | judge primary | 8 verdicts/req → **8,000 verdicts/day** |
 | Gemini chat (250 req) | judge fallback + profile drafting | +2,000 verdicts/day |

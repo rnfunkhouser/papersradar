@@ -71,9 +71,9 @@ so a paper missed one day gets more chances):
 1. **OpenAlex works** — one cursor-paged query per retrieval concept in the
    union of all users' concepts (deduplicated; concepts shared by more users
    are paged first), filtered server-side to
-   `type:article, language:en`, newest first, up to **800 works per concept**
-   per run. Queries use OpenAlex's polite pool (a `mailto` parameter), which
-   is keyless.
+   `type:article, language:en`, newest first, up to **2,400 works per concept**
+   per run, skipping issue dates more than 90 days ahead. Paging past the
+   first 200 results needs a free OpenAlex API key.
 2. **arXiv** — the newest submissions in categories `cs.CY`, `cs.SI`,
    `cs.CL` (computers & society, social networks, computational language),
    up to 120 per run.
@@ -286,7 +286,7 @@ All LLM and embedding calls use free tiers, with automatic fallback:
 
 | Budget | Free/day | Used for |
 |---|---|---|
-| OpenAlex (keyless, polite pool) | ~100k requests | gathering + seed lookups — never the bound |
+| OpenAlex (free API key) | 10,000 requests | gathering + seed lookups, about 1,000/day |
 | OpenRouter embeddings | 50 requests × 64 texts | corpus embedding (shared) ≈ 3,200 texts/day |
 | Groq chat | ~1,000 requests | judge primary → ~8,000 verdicts/day |
 | Gemini chat | 250 requests | judge fallback + coach/profile drafting |

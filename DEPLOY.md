@@ -28,7 +28,9 @@ Set at minimum:
 - `DB_PATH=/srv/papersradar/data/papersradar.db`
 - `LOG_DIR=/srv/papersradar/logs`
 - `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`
-- `OPENALEX_MAILTO=<your email>` (polite pool)
+- `OPENALEX_MAILTO=<your email>` and `OPENALEX_API_KEY` (free, from
+  openalex.org/settings/api-key; without it only the first 200 papers per topic
+  are returned)
 - `SMTP_*` — leave `SMTP_HOST` empty to start in **dev mode** (login links land
   in `/srv/papersradar/logs/web.log` and on `/admin/dev-links`; briefings are
   dashboard-only). Fill them later; no restart-order gotchas.

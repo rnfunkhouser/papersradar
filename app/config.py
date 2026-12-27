@@ -41,6 +41,7 @@ _DEFAULTS = {
     "SOURCE_URL": "",     # public source-code repo; empty hides the link and
                           # any open-source wording (never claim it falsely)
     "OPENALEX_MAILTO": "admin@papersradar.com",
+    "OPENALEX_API_KEY": "",
     "OPENALEX_BASE": "https://api.openalex.org",
     "ZOTERO_BASE": "https://api.zotero.org",
     "ARXIV_BASE": "https://export.arxiv.org",

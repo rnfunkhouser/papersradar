@@ -176,3 +176,15 @@ def test_gather_records_failed_requests(test_db, monkeypatch):
     assert "refused" in src["openalex"]["last_error"]
     assert src["arxiv"]["errors"] == 1 and src["arxiv"]["fetched"] == 0
     assert src["psyarxiv"]["fetched"] == 0
+
+
+def test_openalex_key_is_sent_to_openalex_only(monkeypatch):
+    from app import openalex
+    monkeypatch.setenv("OPENALEX_BASE", "https://api.openalex.org")
+    monkeypatch.setenv("OPENALEX_API_KEY", "sekret")
+    assert openalex._headers("https://api.openalex.org/works?x")[
+        "Authorization"] == "Bearer sekret"
+    for url in ("https://api.osf.io/v2/preprints/", "https://api.openalex.org.evil.io/x"):
+        assert "Authorization" not in openalex._headers(url)
+    monkeypatch.setenv("OPENALEX_API_KEY", "")
+    assert "Authorization" not in openalex._headers("https://api.openalex.org/works")

@@ -22,6 +22,12 @@ from app import openalex
 from app.langcheck import looks_english
 
 OPENALEX_PER_PAGE = 200
+# only what openalex.parse_work reads; full records are several times larger
+OPENALEX_FIELDS = ("id,doi,title,display_name,primary_location,authorships,"
+                   "publication_date,created_date,type,language,"
+                   "abstract_inverted_index,concepts,cited_by_count,open_access")
+# journals list papers under future issue dates, up to a year out
+MAX_FUTURE_DAYS = 90
 ARXIV_CATS = ["cs.CY", "cs.SI", "cs.CL"]
 ARXIV_MAX = 120
 OSF_PROVIDERS = ("socarxiv", "psyarxiv")
@@ -56,7 +62,7 @@ def keep(rec: dict) -> bool:
     if len(t.split()) < 4:
         return False
     try:
-        if (dt.date.fromisoformat(rec["date"]) - dt.date.today()).days > 90:
+        if (dt.date.fromisoformat(rec["date"]) - dt.date.today()).days > MAX_FUTURE_DAYS:
             return False
     except Exception:
         pass
@@ -81,12 +87,17 @@ def _page_works(filter_extra: str, since: str, cap: int,
     """Cursor-page one /works filter query, newest first, up to `cap`."""
     base = cfg("OPENALEX_BASE").rstrip("/")
     mailto = urllib.parse.quote(cfg("OPENALEX_MAILTO"))
+    # newest first, so without an upper bound far-future issue dates fill the
+    # first pages and are then thrown away by keep()
+    until = (dt.date.today() + dt.timedelta(days=MAX_FUTURE_DAYS)).isoformat()
     out = []
     cursor, pulled = "*", 0
     while cursor and pulled < cap:
         url = (f"{base}/works?filter=from_publication_date:{since},"
+               f"to_publication_date:{until},"
                f"{filter_extra},type:article,language:en"
                f"&per-page={OPENALEX_PER_PAGE}&sort=publication_date:desc"
+               f"&select={OPENALEX_FIELDS}"
                f"&cursor={urllib.parse.quote(cursor)}&mailto={mailto}")
         data = openalex.get_json(url, log=log)
         if not data:
@@ -103,13 +114,14 @@ def _page_works(filter_extra: str, since: str, cap: int,
 
 def harvest_openalex(concepts: list[str], since: str,
                      max_per_concept: int | None = None,
-                     log: dict | None = None) -> list[dict]:
+                     log: dict | None = None):
+    """Yields one list of records per concept, so the caller can store each
+    before the next is fetched: all of them together (180,000+ records) do not
+    fit in the server's memory."""
     cap = max_per_concept or cfg_int("OPENALEX_MAX_PER_CONCEPT")
-    out = []
     for cid in concepts:
         short = cid.rsplit("/", 1)[-1]
-        out.extend(_page_works(f"concepts.id:{short}", since, cap, log))
-    return out
+        yield _page_works(f"concepts.id:{short}", since, cap, log)
 
 
 def priority_journal_ids(con) -> list[str]:
@@ -263,14 +275,16 @@ def run(con, since: str | None = None) -> dict:
     # what each source returned before filtering, and what failed: the health
     # check reads this, since a source that stops answering is not an error here
     logs: dict[str, dict] = {"openalex": {}, "arxiv": {}}
-    recs = harvest_openalex(concepts, since, log=logs["openalex"])
-    n_oa = insert_new(con, recs)
+    n_oa = fetched = 0
+    for recs in harvest_openalex(concepts, since, log=logs["openalex"]):
+        fetched += len(recs)
+        n_oa += insert_new(con, recs)
     ax = harvest_arxiv(since, log=logs["arxiv"])
     n_ax = insert_new(con, ax)
     n_osf = insert_new(con, harvest_osf(since, logs))
     pj = harvest_priority_journals(con, since, log=logs["openalex"])
     n_pj = insert_new(con, pj)
-    logs["openalex"]["fetched"] = len(recs) + len(pj)
+    logs["openalex"]["fetched"] = fetched + len(pj)
     logs["arxiv"]["fetched"] = len(ax)
     n_src = enrich_sources(con)
     summary = {"since": since, "concepts": len(concepts),

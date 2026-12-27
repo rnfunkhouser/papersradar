@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """OpenAlex client used by onboarding (seed lookup-and-confirm) and by the
-pipeline (seed record fetch, gathering). Keyless "polite pool" (mailto param).
+pipeline (seed record fetch, gathering). Sends OPENALEX_API_KEY when set:
+OpenAlex answers single lookups without one but refuses to page past the first
+200 results of a query.
 Base URL is configurable so tests run against a local stub.
 """
 from __future__ import annotations
@@ -41,6 +43,16 @@ def _ssl_ctx():
         return ssl.create_default_context()
 
 
+def _headers(url: str) -> dict:
+    """The key goes to OpenAlex only (get_json also fetches OSF), and in a
+    header, so it cannot end up in a logged URL."""
+    h = {"User-Agent": f"papersradar ({cfg('OPENALEX_MAILTO')})"}
+    key = cfg("OPENALEX_API_KEY").strip()
+    if key and url.startswith(cfg("OPENALEX_BASE").rstrip("/") + "/"):
+        h["Authorization"] = f"Bearer {key}"
+    return h
+
+
 def get_json(url: str, tries: int = 3, pause: float = 1.0,
              log: dict | None = None):
     """Fetch JSON, or None after `tries` failures. A caller that passes `log`
@@ -50,8 +62,7 @@ def get_json(url: str, tries: int = 3, pause: float = 1.0,
         log["requests"] = log.get("requests", 0) + 1
     for attempt in range(tries):
         try:
-            req = urllib.request.Request(
-                url, headers={"User-Agent": f"papersradar ({cfg('OPENALEX_MAILTO')})"})
+            req = urllib.request.Request(url, headers=_headers(url))
             with urllib.request.urlopen(req, timeout=30, context=_ssl_ctx()) as r:
                 return json.load(r)
         except Exception as e:
