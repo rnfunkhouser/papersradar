@@ -7,6 +7,8 @@ logs/pipeline.log.
 
     python3 -m pipeline.run_daily all
     python3 -m pipeline.run_daily gather --since 2026-08-01
+    python3 -m pipeline.run_daily embed --since 2026-11-23 --until 2026-12-02
+    python3 -m pipeline.run_daily shortlist-judge --since ... --until ...
     python3 -m pipeline.run_daily profiles|gather|embed|shortlist-judge|briefings
 
 Stages (sequential, 1 GB RAM budget — nothing runs in parallel):
@@ -19,6 +21,10 @@ Stages (sequential, 1 GB RAM budget — nothing runs in parallel):
   fulltext         OA full text for papers briefed to podcast users
   summaries        generated prose summary per briefed paper (dashboard card)
   podcast          episodes (anchor/nlm engines) + deferred emails w/ status
+
+embed and shortlist-judge normally look at the last 14 days of papers.
+--since/--until point them at another first_seen range, to catch up after an
+outage. Keep a range near two weeks: one range is held in memory at a time.
 """
 from __future__ import annotations
 
@@ -84,22 +90,24 @@ def stage_gather(con, since=None):
 EMBED_DB_BATCH = 256      # papers loaded per outer loop (bounds memory)
 
 
-def stage_embed(con):
+def stage_embed(con, since=None, until=None):
     """Embed papers missing a vector under the active embedder. Only papers
     still inside the shortlist window are embedded (older ones can never be
     shortlisted), newest first, so an outage or an embedder switch backfills
     two weeks of papers and not the whole corpus."""
     emb = get_embedder()
-    cutoff = (dt.date.today()
-              - dt.timedelta(days=WINDOW_DAYS)).isoformat()
+    cutoff = since or (dt.date.today()
+                       - dt.timedelta(days=WINDOW_DAYS)).isoformat()
+    until = until or "9999-12-31"
     total = 0
     while True:
         rows = con.execute(
             "SELECT id, title, abstract FROM papers WHERE abstract != '' "
-            "AND first_seen >= ? AND id NOT IN "
+            "AND first_seen >= ? AND substr(first_seen, 1, 10) <= ? "
+            "AND id NOT IN "
             "(SELECT paper_id FROM paper_embeddings WHERE embedder=?) "
             "ORDER BY first_seen DESC LIMIT ?",
-            (cutoff, emb.name, EMBED_DB_BATCH)).fetchall()
+            (cutoff, until, emb.name, EMBED_DB_BATCH)).fetchall()
         if not rows:
             break
         try:
@@ -128,14 +136,15 @@ def _recent_vote_titles(con, uid: int):
     return up, down
 
 
-def stage_shortlist_judge(con):
+def stage_shortlist_judge(con, since=None, until=None):
     out = []
     for user in con.execute(
             "SELECT * FROM users WHERE onboarded_at IS NOT NULL").fetchall():
         prof = appdb.get_profile(con, user["id"])
         if not prof:
             continue
-        shortlisted = shortlist_for_user(con, user)      # [(paper_id, relevance)]
+        # [(paper_id, relevance)]
+        shortlisted = shortlist_for_user(con, user, since=since, until=until)
         if not shortlisted:
             out.append({"user": user["email"], "queued": 0})
             continue
@@ -156,6 +165,10 @@ def stage_shortlist_judge(con):
                             user["email"], e)
                 break
             for p, v in zip(group, verdicts):
+                if v["fit"] < 0:
+                    # unreadable reply: leave the paper unjudged so it comes
+                    # back to a later shortlist instead of being lost
+                    continue
                 con.execute(
                     "INSERT OR REPLACE INTO judgments(user_id, paper_id, "
                     "profile_version, fit, flavors_json, why, provider, "
@@ -196,19 +209,23 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("stage", choices=STAGES + ["all"])
-    ap.add_argument("--since", help="gather window start (YYYY-MM-DD)")
+    ap.add_argument("--since", help="window start (YYYY-MM-DD): gather with "
+                    "'all'; also embed or shortlist-judge when run alone")
+    ap.add_argument("--until", help="window end, inclusive (YYYY-MM-DD): embed "
+                    "or shortlist-judge when run alone")
     ap.add_argument("--date", help="briefing date (YYYY-MM-DD, default today)")
     a = ap.parse_args()
     _setup_logging()
     con = appdb.connect()
+    window = (None, None) if a.stage == "all" else (a.since, a.until)
     todo = STAGES if a.stage == "all" else [a.stage]
     ok = True
     for stage in todo:
         fn = {
             "profiles": lambda: stage_profiles(con),
             "gather": lambda: stage_gather(con, a.since),
-            "embed": lambda: stage_embed(con),
-            "shortlist-judge": lambda: stage_shortlist_judge(con),
+            "embed": lambda: stage_embed(con, *window),
+            "shortlist-judge": lambda: stage_shortlist_judge(con, *window),
             "briefings": lambda: stage_briefings(con, a.date),
             "fulltext": lambda: stage_fulltext(con, a.date),
             "summaries": lambda: stage_summaries(con, a.date),

@@ -6,7 +6,7 @@ user's closest matches by embedding similarity to their seed papers, has an
 LLM judge score fit 0–10 against the user's editable plain-English Selection
 Criteria, and delivers briefings by dashboard + email. Evolved from the
 single-user `new_papers_briefing` pipeline; runs entirely on free-tier
-providers (Groq/Gemini/Cerebras/OpenRouter + keyless OpenAlex).
+providers (Groq/Gemini/OpenRouter + keyless OpenAlex).
 
 - `DESIGN.md` — architecture, data model, quota math
 - `DEPLOY.md` — server runbook (Oracle VM, papersradar.com)

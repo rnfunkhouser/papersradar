@@ -27,7 +27,7 @@ def _healthy(con):
 def test_healthy_run_has_no_problems(test_db):
     _healthy(test_db)
     assert healthcheck.check_pipeline(test_db) == []
-    assert healthcheck.check_providers(test_db) == []
+    assert healthcheck.check_ranking(test_db) == []       # no vectors, no verdict
 
 
 def test_missing_or_stale_run_is_reported(test_db):
@@ -52,7 +52,50 @@ def test_silent_embedding_outage_is_reported(test_db):
     assert "briefing for nobody" in text
 
 
-def test_stage_error_podcast_and_provider_failures(test_db):
+def _fill_vectors(con):
+    """Seeds on two topics, plus unrelated papers."""
+    import numpy as np
+    from pipeline.embedder import pack
+    from app.config import cfg
+    rng = np.random.default_rng(0)
+    topics = rng.normal(size=(2, 64))
+    uid = appdb.ensure_user(con, "r@x.org")["id"]
+    con.execute("UPDATE users SET onboarded_at=? WHERE id=?", (appdb.now(), uid))
+    for i in range(12):
+        sid = con.execute("INSERT INTO seeds(user_id, title, added_at) VALUES(?,?,?)",
+                          (uid, f"s{i}", appdb.now())).lastrowid
+        con.execute("INSERT INTO seed_embeddings VALUES(?,?,?,?,?)",
+                    (sid, cfg("EMBEDDER"), 64,
+                     pack(topics[i % 2] + 0.5 * rng.normal(size=64)), appdb.now()))
+    for i in range(150):
+        pid = con.execute("INSERT INTO papers(key, title, abstract, first_seen) "
+                          "VALUES(?,?,?,?)", (f"p{i}", "t", "a", appdb.today())).lastrowid
+        con.execute("INSERT INTO paper_embeddings VALUES(?,?,?,?,?)",
+                    (pid, cfg("EMBEDDER"), 64, pack(rng.normal(size=64)), appdb.now()))
+    con.commit()
+
+
+def test_ranking_check_passes_when_seeds_are_found(test_db):
+    _fill_vectors(test_db)
+    share, tested = healthcheck.ranking_share(test_db)
+    assert tested == 12 and share > 0.9
+    assert healthcheck.check_ranking(test_db) == []
+
+
+def test_ranking_check_reports_vectors_that_carry_no_signal(test_db):
+    """The 2026-12-23 bug: every stage 'ok', shortlists close to random."""
+    import numpy as np
+    from pipeline.embedder import pack
+    _fill_vectors(test_db)
+    rng = np.random.default_rng(1)
+    for r in test_db.execute("SELECT seed_id FROM seed_embeddings").fetchall():
+        test_db.execute("UPDATE seed_embeddings SET vector=? WHERE seed_id=?",
+                        (pack(rng.normal(size=64)), r["seed_id"]))
+    test_db.commit()
+    assert "ranking looks broken" in healthcheck.check_ranking(test_db)[0]
+
+
+def test_stage_error_podcast_and_unjudged_papers(test_db):
     _healthy(test_db)
     _run(test_db, "summaries", "RuntimeError: boom", status="error")
     _run(test_db, "podcast", {"users": [{"user": "a@x.org", "engines": {
@@ -60,9 +103,9 @@ def test_stage_error_podcast_and_provider_failures(test_db):
     text = " ".join(healthcheck.check_pipeline(test_db))
     assert "'summaries' failed" in text and "boom" in text
     assert "'nlm' failed" in text and "'anchor'" not in text
-    for _ in range(6):
-        appdb.record_provider(test_db, "groq", False, "HTTP 500")
-    assert "groq" in healthcheck.check_providers(test_db)[0]
+    _run(test_db, "shortlist-judge", {"users": [{"user": "a@x.org", "queued": 40,
+                                                 "judged": 32}]})
+    assert "32 of 40" in " ".join(healthcheck.check_pipeline(test_db))
 
 
 def test_alert_goes_to_admins_or_alert_email(test_db, monkeypatch):

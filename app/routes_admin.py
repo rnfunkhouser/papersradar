@@ -14,7 +14,7 @@ from app.web import render, get_user, login_redirect
 
 router = APIRouter()
 
-PROVIDER_CAPS = {"groq": 1000, "gemini": 250, "cerebras": 14400, "openrouter": 50}
+PROVIDER_CAPS = {"groq": 1000, "gemini": 250, "openrouter": 50}
 
 
 def _require_admin(request: Request, con):

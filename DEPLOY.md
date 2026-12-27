@@ -27,7 +27,7 @@ Set at minimum:
 - `BASE_URL=https://papersradar.com`
 - `DB_PATH=/srv/papersradar/data/papersradar.db`
 - `LOG_DIR=/srv/papersradar/logs`
-- `GROQ_API_KEY`, `GEMINI_API_KEY`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`
+- `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`
 - `OPENALEX_MAILTO=<your email>` (polite pool)
 - `SMTP_*` — leave `SMTP_HOST` empty to start in **dev mode** (login links land
   in `/srv/papersradar/logs/web.log` and on `/admin/dev-links`; briefings are

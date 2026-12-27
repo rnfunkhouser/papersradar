@@ -11,9 +11,13 @@ exit codes.
     python3 -m pipeline.healthcheck --test     # send a test alert email
 
 Checks: the daily run happened; no stage errored or hung; the embed stage was
-not stopped by a provider failure; papers were queued for judging; briefings
-were built; podcast engines; provider error counters; the public site answers;
-disk space; a long-pending reboot.
+not stopped by a provider failure; papers were queued for judging and all of
+them judged; briefings were built; the ranking still finds hidden seed papers;
+podcast engines; the public site answers; disk space; a long-pending reboot.
+
+Provider errors by themselves are not reported. Free tiers refuse requests all
+day and the router retries or moves on; what matters is whether papers were
+left unjudged, and that is checked.
 
 Alerts go to ALERT_EMAIL (comma-separated), or to every admin account when it
 is empty. When HEALTHCHECK_PING_URL is set, it is fetched after a clean check,
@@ -42,6 +46,11 @@ HUNG_AFTER_H = 5          # daily unit times out at 4h
 DISK_MAX_PCT = 90
 REBOOT_NAG_DAYS = 14
 REBOOT_FLAG = Path("/var/run/reboot-required")
+# Hidden-seed test. Measured 2026-12-27: 0.6-0.9 of hidden seeds reach the top
+# 1% when ranking works, about 0.1 when the embeddings were broken.
+RANKING_POOL = 400
+RANKING_SEEDS = 25        # per user
+RANKING_MIN_SHARE = 0.40
 
 
 def _age_hours(ts: str) -> float:
@@ -122,15 +131,62 @@ def check_pipeline(con) -> list[str]:
     return problems
 
 
-def check_providers(con) -> list[str]:
-    problems = []
-    for r in con.execute("SELECT * FROM provider_usage WHERE date=?",
-                         (appdb.today(),)).fetchall():
-        if r["err_count"] >= 5 and r["err_count"] > r["ok_count"]:
-            problems.append(f"Provider '{r['provider']}' is mostly failing today "
-                            f"({r['err_count']} errors, {r['ok_count']} ok). "
-                            f"Last: {(r['last_detail'] or '')[:200]}")
-    return problems
+def _spread(rows: list, n: int) -> list:
+    """Up to n rows, evenly spaced, so every run samples the whole range."""
+    if len(rows) <= n:
+        return rows
+    return [rows[i * len(rows) // n] for i in range(n)]
+
+
+def ranking_share(con) -> tuple[float, int] | None:
+    """Hide each seed paper among recent papers and rank them all against the
+    same user's other seeds, with the production formula. Returns (share of
+    hidden seeds that land in the top 1%, seeds tested), or None when there is
+    too little data to say anything."""
+    import numpy as np
+    from pipeline.shortlist import WINDOW_DAYS, _load_matrix, relevance_scores
+    emb = cfg("EMBEDDER")
+    cutoff = (dt.date.today() - dt.timedelta(days=WINDOW_DAYS)).isoformat()
+    ids = [r["id"] for r in con.execute(
+        "SELECT p.id FROM papers p JOIN paper_embeddings pe ON pe.paper_id=p.id "
+        "AND pe.embedder=? WHERE p.first_seen >= ? ORDER BY p.id",
+        (emb, cutoff)).fetchall()]
+    if len(ids) < 100:
+        return None
+    ids = _spread(ids, RANKING_POOL)
+    _, pool = _load_matrix(con.execute(
+        "SELECT paper_id, vector FROM paper_embeddings WHERE embedder=? AND "
+        f"paper_id IN ({','.join('?' * len(ids))})", (emb, *ids)).fetchall())
+    hits = tested = 0
+    for user in con.execute("SELECT id FROM users WHERE onboarded_at "
+                            "IS NOT NULL").fetchall():
+        rows = _spread(con.execute(
+            "SELECT se.seed_id, se.vector FROM seed_embeddings se JOIN seeds s "
+            "ON s.id=se.seed_id WHERE s.user_id=? AND se.embedder=? ORDER BY s.id",
+            (user["id"], emb)).fetchall(), RANKING_SEEDS)
+        if len(rows) < 5:
+            continue
+        _, seeds = _load_matrix(rows)
+        for i in range(len(seeds)):
+            rel = relevance_scores(np.vstack([pool, seeds[i:i + 1]]),
+                                   np.delete(seeds, i, axis=0))
+            hits += float((rel[:-1] >= rel[-1]).mean()) <= 0.01
+            tested += 1
+    return (hits / tested, tested) if tested else None
+
+
+def check_ranking(con) -> list[str]:
+    result = ranking_share(con)
+    if result is None:
+        return []
+    share, tested = result
+    print(f"ranking test: {share:.0%} of {tested} hidden seed papers in the top 1%")
+    if share >= RANKING_MIN_SHARE:
+        return []
+    return [f"Paper ranking looks broken: only {share:.0%} of {tested} hidden "
+            f"seed papers ranked in the top 1% (60-90% is normal). Briefings "
+            f"will be short or off-topic. Check the embedding model and the "
+            f"text sent to it (pipeline/embedder.py)."]
 
 
 def check_host() -> list[str]:
@@ -194,7 +250,7 @@ def main() -> int:
         n = send_alert(con, ["This is a test alert; nothing is wrong."])
         print(f"test alert sent to {n} recipient(s)")
         return 0
-    problems = check_pipeline(con) + check_providers(con) + check_host()
+    problems = check_pipeline(con) + check_ranking(con) + check_host()
     if not problems:
         print("healthy")
         ping = cfg("HEALTHCHECK_PING_URL").strip()

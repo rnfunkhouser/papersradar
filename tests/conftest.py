@@ -170,6 +170,8 @@ def test_db(tmp_path):
     os.environ["LOG_DIR"] = str(tmp_path / "logs")
     from pipeline import providers
     providers._CON = None                      # drop cached cross-test connection
+    providers._OUT_TODAY.clear()
+    providers._TOKENS.clear()
     from app import db
     con = db.connect()
     yield con

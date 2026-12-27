@@ -157,7 +157,7 @@ automatically.
 interest text, seeds, votes, clicks — one SQLite DB), hashed one-time login
 tokens, 30-day cookie sessions (surfaced on the login page and in a
 post-login notice), Zotero keys encrypted at rest and never re-displayed,
-titles/abstracts + interest text sent to Groq/Gemini/OpenRouter-Cerebras
+titles/abstracts + interest text sent to Groq/Gemini/OpenRouter
 (nothing else personal), no third-party analytics, no selling/sharing, only
 chosen briefings + requested login links, self-serve deletion. Briefing
 emails carry a footer with manage (settings) and one-click unsubscribe
@@ -228,7 +228,7 @@ Switching embedders (the planned local Qwen3-Embedding-0.6B once the server
 has RAM) invalidates nothing destructively: new vectors are written under the
 new embedder name; shortlisting only ever compares vectors with the SAME
 embedder tag; old rows can be pruned later. `EMBEDDER` config selects the
-active one (`nemotron-3.5-embed-1b` today, 2048-d; `qwen3-embedding-0.6b`,
+active one (`nemotron-3.5-embed-1b-passage` today, 2048-d; `qwen3-embedding-0.6b`,
 1024-d, when enabled).
 
 ## 4. Pipeline (plain CLI, cron/systemd-timer, sequential, nice'd)
@@ -267,7 +267,7 @@ row per stage. Stages, in order:
    analysis/priority_journal_threshold.md.
 5. **judge** — per user: batched 8-papers-per-call through the provider
    router (Groq `openai/gpt-oss-120b` primary — the validated 5/5-identical
-   recipe — then Gemini flash, Cerebras, OpenRouter). EXACT `judge.py`
+   recipe — then Gemini flash, OpenRouter). EXACT `judge.py`
    prompt: same system prompt builder (profile + recent-vote boundary
    examples), same per-paper user message, same strict-JSON parse, the
    Phase-C batch instruction block, temperature 0.0. Users with the
@@ -301,7 +301,6 @@ account on a fresh install; the admin then onboards through the normal wizard.
 | OpenRouter embeddings | 50 req (1,000 if account ever bought $10 credits) | corpus embedding, 64 texts/req, shared | 3,200 texts/day (64k with credits). Typical daily new corpus 1–3k papers → fits; overflow resumes next day |
 | Groq chat (~1,000 req) | judge primary | 8 verdicts/req → **8,000 verdicts/day** |
 | Gemini chat (250 req) | judge fallback + profile drafting | +2,000 verdicts/day |
-| Cerebras chat (1M tok/day) | judge fallback | ~+1,500 verdicts/day when active |
 
 Worst case (every shortlisted paper new, shortlist=40): 5 judge calls per
 user per day → **~200 users on Groq alone**, ~250+ with fallbacks. WITH

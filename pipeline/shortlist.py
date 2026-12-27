@@ -51,7 +51,8 @@ def _load_matrix(rows):
     mat = np.vstack([unpack(r[1]) for r in rows])
     norms = np.linalg.norm(mat, axis=1, keepdims=True)
     norms[norms == 0] = 1.0
-    return ids, mat / norms
+    mat /= norms               # in place: the pool is ~250 MB on a 1 GB server
+    return ids, mat
 
 
 def _user_row_get(user, key):
@@ -62,14 +63,16 @@ def _user_row_get(user, key):
         return None
 
 
-def shortlist_for_user(con, user,
-                       embedder_name: str | None = None) -> list[tuple[int, float]]:
+def shortlist_for_user(con, user, embedder_name: str | None = None,
+                       since: str | None = None,
+                       until: str | None = None) -> list[tuple[int, float]]:
     """(paper_id, relevance) pairs for this user's judge queue, relevance
     descending: top `shortlist_size` windowed, abstract-having papers,
     excluding papers already judged under the user's current profile version.
     Empty if the user has no seed vectors. The relevance is persisted into
     judgments.relevance at judge time — briefings use it to order papers
-    within a fit band.
+    within a fit band. since/until (YYYY-MM-DD, by first_seen) replace the
+    normal window, for catching up on papers missed during an outage.
 
     Two per-user refinements:
       - Western-context option ON -> papers whose venue has a KNOWN country
@@ -97,7 +100,9 @@ def shortlist_for_user(con, user,
     if not seed_rows:
         return []
 
-    cutoff = (dt.date.today() - dt.timedelta(days=WINDOW_DAYS)).isoformat()
+    cutoff = since or (dt.date.today()
+                       - dt.timedelta(days=WINDOW_DAYS)).isoformat()
+    until = until or "9999-12-31"
     geo_sql = ""
     if _user_row_get(user, "western_context"):
         # exclude ONLY venues whose country is KNOWN and outside the Broad
@@ -109,10 +114,11 @@ def shortlist_for_user(con, user,
     paper_rows = con.execute(
         "SELECT p.id, p.source_id, pe.vector FROM papers p "
         "JOIN paper_embeddings pe ON pe.paper_id = p.id AND pe.embedder=? "
-        "WHERE p.first_seen >= ? AND p.abstract != '' "
+        "WHERE p.first_seen >= ? AND substr(p.first_seen, 1, 10) <= ? "
+        "AND p.abstract != '' "
         "AND p.id NOT IN (SELECT paper_id FROM judgments "
         "                 WHERE user_id=? AND profile_version=?)" + geo_sql,
-        (embedder_name, cutoff, user["id"], version)
+        (embedder_name, cutoff, until, user["id"], version)
         + (tuple(BROAD_WEST_COUNTRIES) if geo_sql else ())).fetchall()
     if not paper_rows:
         return []

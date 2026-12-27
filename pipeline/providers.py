@@ -5,11 +5,11 @@ free_stack/providers.py, 2026-08-07 comparison run).
 
 Provider order for judging: Groq `openai/gpt-oss-120b` FIRST — the batched
 judge on Groq matched the old MindRouter judge's top-5 picks 5/5 — then
-Gemini flash, Cerebras, OpenRouter :free. RPM pacing per provider, daily
+Gemini flash, OpenRouter :free. Request and token pacing per provider, daily
 request counters persisted in the shared SQLite DB (admin page reads them),
 automatic fallback on 429/5xx/timeouts, and a curl-subprocess transport
 fallback for providers whose Cloudflare edge blocks urllib's TLS fingerprint
-(403 "error code: 1010" — measured on Groq/Cerebras).
+(403 "error code: 1010" — measured on Groq).
 
 Standalone checks:
     python3 -m pipeline.providers --check    # keys present + today's counters
@@ -41,17 +41,13 @@ PROVIDERS = [
      "base": "https://api.groq.com/openai/v1",
      "env": "GROQ_API_KEY",
      "model": "openai/gpt-oss-120b",
-     "rpm": 30, "rpd": 1000},
+     "rpm": 30, "rpd": 1000,
+     "tpm": 8000},                 # tokens/minute; one judge call uses 5-7k
     {"name": "gemini",
      "base": "https://generativelanguage.googleapis.com/v1beta/openai",
      "env": "GEMINI_API_KEY",
      "model": "gemini-flash-latest",
      "rpm": 10, "rpd": 250},
-    {"name": "cerebras",
-     "base": "https://api.cerebras.ai/v1",
-     "env": "CEREBRAS_API_KEY",
-     "model": "gpt-oss-120b",
-     "rpm": 5, "rpd": 14400},          # token-capped (1M/day) more than request-capped
     {"name": "openrouter",
      "base": "https://openrouter.ai/api/v1",
      "env": "OPENROUTER_API_KEY",
@@ -84,13 +80,15 @@ def require_any_key() -> None:
             "No API keys configured. Fill in .env — key names: "
             + ", ".join(p["env"] for p in PROVIDERS)
             + ". Free keys: console.groq.com/keys, aistudio.google.com/apikey, "
-              "cloud.cerebras.ai, openrouter.ai/settings/keys.")
+              "openrouter.ai/settings/keys.")
 
 
 # --- counters (SQLite provider_usage) + pacing -------------------------------
 
 _LAST_CALL: dict = {}
 _BAD_KEY: set = set()
+_OUT_TODAY: dict = {}      # provider -> date its daily quota or credit ran out
+_TOKENS: dict = {}         # provider -> [(monotonic time, tokens)], last minute
 _CON = None
 
 
@@ -117,6 +115,30 @@ def _pace(p: dict) -> None:
         if wait > 0:
             time.sleep(wait)
     _LAST_CALL[p["name"]] = time.monotonic()
+
+
+def _estimate_tokens(payload: dict) -> int:
+    return sum(len(m["content"]) for m in payload["messages"]) // 4
+
+
+def _pace_tokens(p: dict, need: int) -> None:
+    """Wait until `need` more tokens fit in the provider's per-minute limit,
+    so a call is held back here and not refused there."""
+    if not p.get("tpm"):
+        return
+    while True:
+        now = time.monotonic()
+        used = [(t, n) for t, n in _TOKENS.get(p["name"], []) if now - t < 60]
+        _TOKENS[p["name"]] = used
+        if not used or sum(n for _, n in used) + need <= p["tpm"]:
+            return
+        time.sleep(max(0.1, 60 - (now - used[0][0])))
+
+
+def _daily_quota_gone(code: int, body: str) -> bool:
+    """True when retrying today is pointless: no credit, or a per-day quota."""
+    b = body.lower().replace(" ", "").replace("_", "")
+    return code == 402 or (code == 429 and "perday" in b)
 
 
 # --- transports --------------------------------------------------------------
@@ -203,6 +225,9 @@ def chat(system: str, user: str, model: str | None = None,
         if p["name"] in _BAD_KEY:
             errors.append(f"{p['name']}: key rejected earlier this run")
             continue
+        if _OUT_TODAY.get(p["name"]) == appdb.today():
+            errors.append(f"{p['name']}: out of quota for today")
+            continue
         rpd = provider_rpd(p)
         if calls_today(p["name"]) >= rpd:
             errors.append(f"{p['name']}: daily cap ({rpd}) reached")
@@ -213,7 +238,12 @@ def chat(system: str, user: str, model: str | None = None,
                                 {"role": "user", "content": user}]}
         if max_tokens:
             payload["max_tokens"] = max_tokens
+        need = _estimate_tokens(payload)
+        if need > p.get("tpm", need):
+            errors.append(f"{p['name']}: request too large (~{need} tokens)")
+            continue
         for attempt in range(ATTEMPTS_PER_PROVIDER):
+            _pace_tokens(p, need)
             _pace(p)
             try:
                 data = _post_json(p["base"].rstrip("/") + "/chat/completions",
@@ -221,7 +251,7 @@ def chat(system: str, user: str, model: str | None = None,
             except urllib.error.HTTPError as e:
                 detail = ""
                 try:
-                    detail = e.read().decode("utf-8", "replace")[:200]
+                    detail = e.read().decode("utf-8", "replace")
                 except Exception:
                     pass
                 if e.code in (401, 403):
@@ -229,8 +259,13 @@ def chat(system: str, user: str, model: str | None = None,
                     _record(p["name"], False, f"HTTP {e.code} key rejected")
                     errors.append(f"{p['name']}: HTTP {e.code} (bad key)")
                     break
-                _record(p["name"], False, f"HTTP {e.code} {detail}")
+                _record(p["name"], False, f"HTTP {e.code} {detail[:200]}")
+                print(f"[providers] {p['name']} HTTP {e.code}: "
+                      f"{' '.join(detail.split())[:300]}", file=sys.stderr)
                 errors.append(f"{p['name']}: HTTP {e.code}")
+                if _daily_quota_gone(e.code, detail):
+                    _OUT_TODAY[p["name"]] = appdb.today()
+                    break
                 if e.code == 429 and attempt + 1 < ATTEMPTS_PER_PROVIDER:
                     ra = e.headers.get("Retry-After") if e.headers else None
                     try:
@@ -249,6 +284,9 @@ def chat(system: str, user: str, model: str | None = None,
                     time.sleep(5.0)
                     continue
                 break
+            if p.get("tpm"):
+                spent = (data.get("usage") or {}).get("total_tokens") or need
+                _TOKENS.setdefault(p["name"], []).append((time.monotonic(), spent))
             msg = (data.get("choices") or [{}])[0].get("message", {})
             out = (msg.get("content") or msg.get("reasoning_content")
                    or msg.get("reasoning") or "").strip()

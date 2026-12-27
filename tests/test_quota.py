@@ -33,7 +33,6 @@ def test_counters_roll_over_by_date(test_db):
 def test_router_respects_daily_cap(test_db, monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "k")
     monkeypatch.setenv("GEMINI_API_KEY", "")
-    monkeypatch.setenv("CEREBRAS_API_KEY", "")
     monkeypatch.setenv("OPENROUTER_API_KEY", "")
     providers._CON = None
     cap = next(p["rpd"] for p in providers.PROVIDERS if p["name"] == "groq")
@@ -47,8 +46,7 @@ def test_router_respects_daily_cap(test_db, monkeypatch):
 
 
 def test_router_requires_some_key(test_db, monkeypatch):
-    for env in ("GROQ_API_KEY", "GEMINI_API_KEY", "CEREBRAS_API_KEY",
-                "OPENROUTER_API_KEY"):
+    for env in ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"):
         monkeypatch.setenv(env, "")
     with pytest.raises(providers.ProvidersUnavailable):
         providers.require_any_key()
@@ -100,7 +98,7 @@ def test_openrouter_rpd_is_configurable(test_db, monkeypatch):
     points: the embedder's cap check and the chat router's skip logic."""
     from pipeline.embedder import NemotronEmbedder
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
-    for env in ("GROQ_API_KEY", "GEMINI_API_KEY", "CEREBRAS_API_KEY"):
+    for env in ("GROQ_API_KEY", "GEMINI_API_KEY"):
         monkeypatch.setenv(env, "")
     providers._CON = None
     # default ships at the safe plain-free value
@@ -157,6 +155,7 @@ def _fake_openrouter(monkeypatch, calls):
     def fake_urlopen(req, timeout=0, context=None):
         body = json.loads(req.data)
         calls.append(body["model"])
+        assert all(t.startswith("passage: ") for t in body["input"])
         if body["model"].endswith(":free"):
             raise urllib.error.HTTPError(req.full_url, 400, "degraded", {},
                                          io.BytesIO(b'{"error":"DEGRADED"}'))
@@ -188,6 +187,9 @@ def test_embedder_falls_back_to_paid_endpoint(test_db, monkeypatch):
     assert len(vecs) == 70 and vecs[0] == pytest.approx([0.6, 0.8])
     # one failed free attempt, then paid for the rest of the run (sticky)
     assert calls == [emb.model_id, emb.paid_model_id, emb.paid_model_id]
+    # paid calls stay out of the free-model counter the chat fallback uses
+    assert appdb.provider_calls_today(test_db, "openrouter") == 0
+    assert appdb.provider_calls_today(test_db, "openrouter-paid") == 2
 
 
 def test_embed_stage_only_embeds_shortlist_window(test_db, monkeypatch):
@@ -210,3 +212,81 @@ def test_embed_stage_only_embeds_shortlist_window(test_db, monkeypatch):
     keys = [r["key"] for r in test_db.execute(
         "SELECT p.key FROM paper_embeddings pe JOIN papers p ON p.id=pe.paper_id")]
     assert keys == ["new"]
+
+
+def _only(monkeypatch, *names):
+    for p in providers.PROVIDERS:
+        monkeypatch.setenv(p["env"], "k" if p["name"] in names else "")
+
+
+def test_daily_quota_error_is_not_retried_and_falls_through(test_db, monkeypatch):
+    import io
+    import urllib.error
+    _only(monkeypatch, "gemini", "openrouter")
+    monkeypatch.setattr(providers, "_pace", lambda p: None)
+    calls = []
+
+    def fake_post(url, payload, key, timeout, provider=None):
+        calls.append(provider)
+        if provider == "gemini":
+            raise urllib.error.HTTPError(url, 429, "quota", {}, io.BytesIO(
+                b'{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}'))
+        return {"choices": [{"message": {"content": "ok"}}]}
+    monkeypatch.setattr(providers, "_post_json", fake_post)
+    assert providers.chat("s", "u") == ("ok", "openrouter")
+    assert providers.chat("s", "u") == ("ok", "openrouter")
+    assert calls == ["gemini", "openrouter", "openrouter"]
+
+
+def test_groq_calls_wait_for_the_token_window(test_db, monkeypatch):
+    _only(monkeypatch, "groq", "openrouter")
+    clock = [1000.0]
+    slept = []
+    monkeypatch.setattr(providers, "_pace", lambda p: None)
+    monkeypatch.setattr(providers.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(providers.time, "sleep",
+                        lambda s: (slept.append(s), clock.__setitem__(0, clock[0] + s)))
+    monkeypatch.setattr(providers, "_post_json", lambda *a, **k: {
+        "choices": [{"message": {"content": "ok"}}], "usage": {"total_tokens": 6000}})
+    user = "x" * 4 * 5000
+    assert providers.chat("", user)[1] == "groq"
+    assert slept == []                       # nothing used yet
+    assert providers.chat("", user)[1] == "groq"
+    assert sum(slept) == pytest.approx(60, abs=1)
+    # a request over the whole limit can never succeed there: go elsewhere
+    assert providers.chat("", "x" * 4 * 9000)[1] == "openrouter"
+
+
+def test_unreadable_verdicts_leave_papers_unjudged(test_db, monkeypatch):
+    from pipeline import run_daily
+    user = appdb.ensure_user(test_db, "p@example.com")
+    test_db.execute("UPDATE users SET onboarded_at=? WHERE id=?",
+                    (appdb.now(), user["id"]))
+    appdb.save_profile(test_db, user["id"], {"core_statement": "x", "flavors": []}, "v1")
+    ids = [test_db.execute(
+        "INSERT INTO papers(key, title, abstract, first_seen) VALUES(?,?,?,?)",
+        (k, k, "abs", appdb.today())).lastrowid for k in ("a", "b")]
+    test_db.commit()
+    monkeypatch.setattr(run_daily, "shortlist_for_user",
+                        lambda con, u, **k: [(i, 0.5) for i in ids])
+    monkeypatch.setattr(run_daily.providers, "chat", lambda *a, **k: (
+        '[{"n": 1, "facets": [], "fit": 8, "why": "w"}]', "groq"))
+    out = run_daily.stage_shortlist_judge(test_db)
+    assert out["users"][0] == {"user": "p@example.com", "queued": 2, "judged": 1}
+    assert [r["paper_id"] for r in test_db.execute("SELECT paper_id FROM judgments")] == ids[:1]
+
+
+def test_embed_stage_accepts_a_past_range(test_db, monkeypatch):
+    from pipeline import run_daily
+
+    class Fake:
+        name = "fake"
+
+        def embed(self, texts):
+            return [[1.0, 0.0] for _ in texts]
+    monkeypatch.setattr(run_daily, "get_embedder", lambda: Fake())
+    for key in ("2026-01-01", "2026-01-05", "2026-01-09"):
+        test_db.execute("INSERT INTO papers(key, title, abstract, first_seen) "
+                        "VALUES(?,?,?,?)", (key, key, "abs", key))
+    test_db.commit()
+    assert run_daily.stage_embed(test_db, "2026-01-02", "2026-01-05")["embedded"] == 1

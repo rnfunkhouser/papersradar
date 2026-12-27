@@ -6,7 +6,8 @@ never corrupts existing data — shortlisting only compares same-embedder
 vectors, and a config flip + backfill run migrates cleanly.
 
 Active embedders:
-  nemotron-3.5-embed-1b OpenRouter nvidia/nemotron-3.5-embed-1b:free (2048-d,
+  nemotron-3.5-embed-1b-passage
+                        OpenRouter nvidia/nemotron-3.5-embed-1b:free (2048-d,
                         API, 64 texts/request, OPENROUTER_RPD req/day — 50 on
                         a plain free account, 1,000 once the account has ever
                         bought $10 credits) — DEFAULT. With
@@ -14,13 +15,18 @@ Active embedders:
                         back to the same model's paid endpoint (about $0.015
                         per million tokens, drawn from account credits).
                         Successor to nemotron-3-embed-1b, which OpenRouter
-                        retired on 2026-11-23; vectors stored under the old
-                        name are simply ignored.
+                        retired on 2026-11-23. The model needs a "passage: "
+                        prefix on every document and the endpoint does not add
+                        it: without it any two papers score about 0.81 cosine
+                        and the shortlist is close to random. The name says
+                        "-passage" so the unprefixed vectors stored 2026-12-23
+                        to 12-27 (tag nemotron-3.5-embed-1b) are never mixed in.
   qwen3-embedding-0.6b  local sentence-transformers Qwen/Qwen3-Embedding-0.6B
                         (1024-d). NOT for the 1 GB server today — enable via
                         EMBEDDER= once the box has RAM for torch.
 
-Embedding input is the exact harvest.py construction: "title. abstract"[:2000].
+Embedding input is the exact harvest.py construction: "title. abstract"[:2000],
+plus the model's document prefix. Seeds and papers are both documents here.
 Vectors are L2-normalized float32.
 """
 from __future__ import annotations
@@ -54,12 +60,14 @@ def _normalize(v):
 
 
 class NemotronEmbedder:
-    name = "nemotron-3.5-embed-1b"
+    name = "nemotron-3.5-embed-1b-passage"
+    doc_prefix = "passage: "
     model_id = "nvidia/nemotron-3.5-embed-1b:free"
     paid_model_id = "nvidia/nemotron-3.5-embed-1b"   # same model, paid endpoint
     base = "https://openrouter.ai/api/v1"
     batch = 64
-    rpm = 20
+    rpm = 20              # free endpoint limit
+    paid_rpm = 120
     _last = 0.0
     _use_paid = False     # sticky for this instance once the free endpoint fails
 
@@ -84,7 +92,8 @@ class NemotronEmbedder:
         return key
 
     def _pace(self):
-        wait = 60.0 / self.rpm - (time.monotonic() - self._last)
+        rpm = self.paid_rpm if self._use_paid else self.rpm
+        wait = 60.0 / rpm - (time.monotonic() - self._last)
         if wait > 0:
             time.sleep(wait)
         self._last = time.monotonic()
@@ -94,11 +103,16 @@ class NemotronEmbedder:
         key = self._key()
         out = []
         for i in range(0, len(texts), self.batch):
-            if providers.calls_today("openrouter") >= self.rpd:
-                raise QuotaExceeded(
-                    f"OpenRouter daily cap ({self.rpd} requests) reached — "
-                    "the embed stage resumes tomorrow from the DB")
-            chunk = [t if (t or "").strip() else " " for t in texts[i:i + self.batch]]
+            # the daily cap covers free models only
+            if (not self._use_paid
+                    and providers.calls_today("openrouter") >= self.rpd):
+                if not self.paid_fallback:
+                    raise QuotaExceeded(
+                        f"OpenRouter daily cap ({self.rpd} requests) reached — "
+                        "the embed stage resumes tomorrow from the DB")
+                self._use_paid = True
+            chunk = [self.doc_prefix + (t or "").strip()
+                     for t in texts[i:i + self.batch]]
             data = None
             for attempt in range(4):
                 model = self.paid_model_id if self._use_paid else self.model_id
@@ -156,8 +170,10 @@ class NemotronEmbedder:
             if len(rows) != len(chunk):
                 raise QuotaExceeded("response count mismatch from /embeddings")
             out.extend(_normalize(d["embedding"]) for d in rows)
+            # paid calls get their own counter: they must not use up the
+            # free-model cap the chat fallback depends on
             n = providers._record(
-                "openrouter", True,
+                "openrouter-paid" if self._use_paid else "openrouter", True,
                 f"embeddings x{len(chunk)}" + (" (paid)" if self._use_paid else ""))
             print(f"[embed] openrouter request ok ({len(out)}/{len(texts)} texts; "
                   f"call #{n} today)", file=sys.stderr)
@@ -175,7 +191,8 @@ class LocalQwenEmbedder:
         except ImportError as e:
             raise RuntimeError(
                 "sentence-transformers/torch not installed — the local embedder "
-                "is reserved for a bigger server; keep EMBEDDER=nemotron-3.5-embed-1b"
+                "is reserved for a bigger server; keep "
+                f"EMBEDDER={NemotronEmbedder.name}"
             ) from e
         self._model = SentenceTransformer("Qwen/Qwen3-Embedding-0.6B")
 

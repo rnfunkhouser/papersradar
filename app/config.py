@@ -19,9 +19,8 @@ _DEFAULTS = {
     "LOG_DIR": str(ROOT / "logs"),
     "GROQ_API_KEY": "",
     "GEMINI_API_KEY": "",
-    "CEREBRAS_API_KEY": "",
     "OPENROUTER_API_KEY": "",
-    "EMBEDDER": "nemotron-3.5-embed-1b",
+    "EMBEDDER": "nemotron-3.5-embed-1b-passage",
     # 1 = when the free embedding endpoint fails, use the same model's paid
     # endpoint (needs OpenRouter credits; roughly $0.02/day at 3,000 papers).
     "EMBED_PAID_FALLBACK": "0",
