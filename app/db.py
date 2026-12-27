@@ -246,13 +246,15 @@ CREATE TABLE IF NOT EXISTS podcast_email_log (
     sent_at     TEXT NOT NULL,
     UNIQUE(user_id, date)
 );
--- Briefing emails that could not be handed to the mail server. The 4:30am
--- retry sends them and clears the row; what is left is a health check problem.
-CREATE TABLE IF NOT EXISTS briefing_email_failures (
+-- Briefing emails waiting to go out. The briefings stage queues one per user,
+-- the emails stage sends it (after the summaries are written) and removes the
+-- row; a failed send puts it back with the error for the 4:30am retry. What is
+-- left after that is a health check problem.
+CREATE TABLE IF NOT EXISTS briefing_outbox (
     user_id     INTEGER NOT NULL REFERENCES users(id),
     date        TEXT NOT NULL,
     error       TEXT DEFAULT '',
-    ts          TEXT NOT NULL,
+    queued_at   TEXT NOT NULL,
     UNIQUE(user_id, date)
 );
 -- RESERVED for per-user inbound email (Scholar alert forwarding) — nothing
@@ -478,7 +480,7 @@ def delete_user_cascade(con, uid: int) -> None:
             pass
     con.execute("DELETE FROM podcast_episodes WHERE user_id=?", (uid,))
     con.execute("DELETE FROM podcast_email_log WHERE user_id=?", (uid,))
-    con.execute("DELETE FROM briefing_email_failures WHERE user_id=?", (uid,))
+    con.execute("DELETE FROM briefing_outbox WHERE user_id=?", (uid,))
     con.execute("DELETE FROM email_ingest WHERE user_id=?", (uid,))
     con.execute("DELETE FROM auth_tokens WHERE email=?", (email,))
     con.execute("DELETE FROM login_attempts WHERE email=?", (email,))

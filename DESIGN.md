@@ -281,9 +281,10 @@ row per stage. Stages, in order:
    (default 6), top `users.briefing_size` (per-user 5-10 override, NULL =
    `BRIEFING_MAX_ITEMS`, default 8) → `briefing_items` → dashboard shows it;
    email digest via SMTP abstraction (silently dashboard-only when SMTP
-   unset). Priority-journal picks are labeled on both surfaces; email
-   abstracts are sentence-safe excerpts with a "Full summary on your
-   dashboard" deep link (`/more/<id>` logs context email-more →
+   unset). Priority-journal picks are labeled on both surfaces; emails
+   wait in `briefing_outbox` until the summaries are written, then carry the
+   whole AI summary when it read the full paper, else a sentence-safe excerpt
+   of the abstract with a "Full abstract on your dashboard" deep link (`/more/<id>` logs context email-more →
    `/dashboard#paper-<id>`). Preprint-hosted papers link to their hosting
    page first (fresh preprint DOIs are often unregistered), journal papers
    DOI-first.

@@ -175,7 +175,8 @@ def test_e2e_signup_onboard_pipeline_dashboard(server, test_db):
     # briefings (SMTP unset -> dashboard-only, no exception)
     from pipeline import briefings
     summary = briefings.run(test_db)
-    assert summary["users_with_items"] == 1 and summary["emails_sent"] == 0
+    assert summary["users_with_items"] == 1
+    assert briefings.send_pending(test_db)["emails_sent"] == 0
 
     # dashboard now renders cards with judge chips
     code, _, body = b.get("/dashboard")

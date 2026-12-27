@@ -61,7 +61,7 @@ def test_grounded_prompt_when_fulltext_exists(test_db, owner, monkeypatch,
     ft.mkdir(parents=True, exist_ok=True)
     f = ft / "p2.html"
     f.write_bytes(b"<html><body><p>Methods body with n equals 400</p>"
-                  + b"x" * 100 + b"</body></html>")
+                  + b"x" * 13_000 + b"</body></html>")
     test_db.execute(
         "INSERT INTO paper_fulltext(paper_id, status, path, route, kind, "
         "bytes, fetched_at) VALUES(?, 'ok', ?, 'oa_url', 'html', 100, '')",
@@ -101,16 +101,21 @@ def test_dashboard_card_shows_summary(client, test_db, owner):
     assert "<details><summary>Abstract</summary>" in r.text
 
 
-def test_email_shows_the_abstract_even_when_a_summary_exists(test_db, owner):
+def test_email_uses_the_summary_only_when_it_read_the_full_paper(test_db, owner):
     from pipeline import briefings
     row = {"id": 1, "title": "T", "authors_json": "[]", "venue": "V",
            "pub_date": "2026-09-04", "fit": 8.0, "flavors_json": "[]",
-           "why": "fits", "abstract": "THE ABSTRACT TEXT leads the email card. " * 30,
-           "gen_summary": "THE GENERATED SUMMARY stays on the dashboard."}
-    html_out = briefings.render_email(owner, [row], "2026-09-04")
-    assert "THE ABSTRACT TEXT" in html_out
-    assert "THE GENERATED SUMMARY" not in html_out
-    assert "Full summary on your dashboard" in html_out   # truncated -> link
+           "why": "fits", "abstract": "THE ABSTRACT TEXT is the authors' own. " * 30,
+           "gen_summary": "THE GENERATED SUMMARY says more. " * 40 + "LAST WORDS."}
+    for render in (briefings.render_email, briefings.render_email_text):
+        full = render(owner, [{**row, "summary_grounded": 1}], "2026-09-04")
+        assert "AI summary of the full paper" in full and "LAST WORDS." in full  # uncut
+        assert "THE ABSTRACT TEXT" not in full
+        assert "on your dashboard" not in full.split("Each pick was")[0]
+        only = render(owner, [{**row, "summary_grounded": 0}], "2026-09-04")
+        assert "THE ABSTRACT TEXT" in only and "AI summary" not in only
+        assert "THE GENERATED SUMMARY" not in only
+        assert "Full abstract on your dashboard" in only          # truncated -> link
 
 
 def test_clean_summary_strips_preamble_and_salvages_reasoning():

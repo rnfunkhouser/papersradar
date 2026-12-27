@@ -45,9 +45,10 @@ from app import mailer
 MAX_RUN_AGE_H = 26        # the daily timer fires every 24h
 # stages that must finish after the day's gather; the check runs at 5:15am and
 # the pipeline is normally done before 4:30
-STAGES_AFTER_GATHER = ("embed", "shortlist-judge", "briefings", "summaries")
+STAGES_AFTER_GATHER = ("embed", "shortlist-judge", "briefings", "summaries",
+                       "emails")
 OPENALEX_MAX_ERROR_SHARE = 0.10
-FULLTEXT_MIN_PAPERS = 10
+FULLTEXT_MIN_PAPERS = 15
 DISK_MAX_PCT = 90
 REBOOT_NAG_DAYS = 14
 REBOOT_FLAG = Path("/var/run/reboot-required")
@@ -142,7 +143,7 @@ def check_pipeline(con) -> list[str]:
     ft = _latest(con, "fulltext")
     if ft and ft["status"] == "ok":
         d = _detail(ft)
-        # about 4 in 10 briefed papers have free full text
+        # about 1 in 3 briefed papers have free full text
         if d.get("papers", 0) >= FULLTEXT_MIN_PAPERS and not d.get("fetched"):
             problems.append(f"No full text could be fetched for any of "
                             f"{d['papers']} briefed papers, so every summary was "
@@ -161,13 +162,13 @@ def check_pipeline(con) -> list[str]:
 def check_emails(con) -> list[str]:
     """Briefing emails still undelivered after the 4:30am retry."""
     rows = con.execute(
-        "SELECT error FROM briefing_email_failures f JOIN users u ON u.id = f.user_id "
+        "SELECT error FROM briefing_outbox f JOIN users u ON u.id = f.user_id "
         "WHERE f.date=? AND u.frequency != 'none'", (appdb.today(),)).fetchall()
     if not rows:
         return []
-    return [f"{len(rows)} briefing email(s) could not be sent today, even after "
-            f"a retry. Those users can still see their picks on the dashboard. "
-            f"Last error: {rows[-1]['error']}"]
+    return [f"{len(rows)} briefing email(s) for today have not been sent, "
+            f"even after a retry. Those users can still see their picks on the dashboard. "
+            f"Last error: {rows[-1]['error'] or 'none; the emails stage did not run'}"]
 
 
 def check_sources(con) -> list[str]:

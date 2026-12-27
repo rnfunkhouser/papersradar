@@ -43,6 +43,14 @@ class _FTHandler(BaseHTTPRequestHandler):
             return self._send(FAKE_PDF, "application/pdf")
         if self.path == "/oahtml":
             return self._send(FAKE_HTML, "text/html")
+        if self.path == "/journal-page":        # abstract page, names its PDF
+            return self._send(
+                b'<html><head><meta name="citation_pdf_url" content="/oapdf">'
+                b"</head><body><p>" + b"Only the abstract. " * 40 + b"</p>"
+                + b"<li>menu</li>" * 3000 + b"</body></html>", "text/html")
+        if self.path == "/big-landing":         # large page, little prose
+            return self._send(b"<html><body>" + b"<li>menu entry</li>" * 3000
+                              + b"</body></html>", "text/html")
         if self.path == "/landing":
             return self._send(STUB_LANDING, "text/html")
         self.send_response(404)
@@ -106,6 +114,37 @@ def test_html_fulltext_accepted_but_stub_rejected(test_db, ft_stub):
     assert fetch_fulltext.fetch_one(test_db, stub, "2026-08-31") == "none"
     assert test_db.execute("SELECT status FROM paper_fulltext WHERE paper_id=?",
                            (stub["id"],)).fetchone()["status"] == "none"
+
+
+def test_journal_page_leads_to_its_pdf_and_is_never_the_paper(test_db, ft_stub):
+    from pipeline import fetch_fulltext
+    p = _paper(test_db, "j1", oa_url=f"{ft_stub}/journal-page")
+    assert fetch_fulltext.fetch_one(test_db, p, "2026-08-31") == "ok"
+    row = test_db.execute("SELECT * FROM paper_fulltext WHERE paper_id=?",
+                          (p["id"],)).fetchone()
+    assert row["route"] == "citation-pdf" and row["kind"] == "pdf"
+    big = _paper(test_db, "j2", oa_url=f"{ft_stub}/big-landing")
+    assert fetch_fulltext.fetch_one(test_db, big, "2026-08-31") == "none"
+
+
+def test_landing_page_saved_earlier_does_not_count_as_full_text(test_db, ft_stub):
+    from app.config import db_path
+    from pipeline import fetch_fulltext
+    p = _paper(test_db, "j3")
+    (db_path().parent / "old.html").write_bytes(
+        b"<html><body>" + b"<li>menu entry</li>" * 3000 + b"</body></html>")
+    test_db.execute("INSERT INTO paper_fulltext(paper_id, status, path, route, kind, "
+                    "bytes, fetched_at) VALUES(?,'ok','old.html','oa_url','html',1,'x')",
+                    (p["id"],))
+    assert fetch_fulltext.extract_text(test_db, p["id"]) == ""
+
+
+def test_pdf_link_outside_the_web_is_ignored():
+    from pipeline.fetch_fulltext import _linked_pdf
+    tag = b'<meta content="%s" name="citation_pdf_url">'
+    assert _linked_pdf(tag % b"file:///etc/passwd", "https://j.org/a") == ""
+    assert _linked_pdf(tag % b"../d/1?a=1&amp;b=2", "https://j.org/x/a"
+                       ) == "https://j.org/d/1?a=1&b=2"
 
 
 def test_negative_cache_prevents_refetch(test_db, ft_stub, monkeypatch):

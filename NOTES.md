@@ -9,11 +9,8 @@ Not applicable. Operational web service; no manuscript.
 ## Open items
 
 ### From 2026-12-27
-- **Revisit: abstract or AI summary in the briefing emails?** Emails show about the first 100
-  words of the abstract (`EMAIL_EXCERPT_CHARS`), with the rest and the AI summary on the
-  dashboard. Undecided which readers prefer; could ask users or offer a setting. Switching
-  means writing summaries before the emails go out (`briefings._card`, stage order in
-  `run_daily.py`). Skip a dropdown: email apps support it inconsistently.
+- Briefing emails: decided 2026-12-27. The whole AI summary when it was written from the full
+  paper, otherwise the authors' abstract (first 700 characters or so). Watch reader reactions.
 - Sign-in emails: the server hands them to Brevo in about a second, but several university
   addresses took over two minutes from request to click, and no Gmail address did. Find out
   whether Brevo or the recipient's mail system holds them (Brevo's log shows sent and
@@ -70,6 +67,16 @@ they are triaged.
 
 ## Session log
 *Entries below run oldest to newest (inherited from STATUS.md); new entries via /wrapup go at the top of this section, most recent first. This file was project_admin/STATUS.md until 2026-09-08.*
+
+- 2026-12-27: Short briefings traced to the 12-23 embedder switch: the new model needs a
+  `passage: ` prefix, and without it ranking was close to random. Fixed, papers since 11-23
+  re-embedded, and catch-up judging run. Also found and fixed: OpenAlex refusing page 2 onward
+  without a key since mid-October (key added, two weeks re-gathered); PsyArXiv leaving OSF
+  (now read from Crossref); late abstracts never re-checked; full-text summaries switched off
+  along with the podcast. Health check rebuilt around outcomes, with a daily hidden-seed
+  ranking test. Cerebras removed; Groq paced; paid overflow capped by
+  `PAID_OVERFLOW_DAILY_USD` (0.25 on the VM). Stage order is now briefings, fulltext,
+  summaries, emails; emails wait in `briefing_outbox` and the 4:30am run sends leftovers.
 
 - 2026-12-23: Outage diagnosed and fixed. OpenRouter retired `nvidia/nemotron-3-embed-1b`
   on 2026-11-23; the embed stage stopped cleanly every morning (stage status "ok"), the judged

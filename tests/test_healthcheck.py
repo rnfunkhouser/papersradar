@@ -23,6 +23,7 @@ def _healthy(con):
                                              "judged": 40}]})
     _run(con, "briefings", {"users_with_items": 1})
     _run(con, "summaries", {"written": 1, "pending": 0})
+    _run(con, "emails", {"queued": 1, "emails_sent": 1})
 
 
 def test_healthy_run_has_no_problems(test_db):

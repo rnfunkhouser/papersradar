@@ -43,23 +43,7 @@ def engines_enabled() -> list[str]:
     return [e.strip() for e in cfg("PODCAST_ENGINES").split(",") if e.strip()]
 
 
-def briefed_rows(con, user, date: str):
-    """The user's briefed papers for `date`, rank order, in the shape
-    briefings.render_email expects (paper columns + fit/flavors/why +
-    pj_name). Judge fields come from the latest judgment for the pair."""
-    return con.execute(
-        "SELECT p.*, b.fit, j.flavors_json, j.why, "
-        "COALESCE(s.summary, '') AS gen_summary, "
-        "COALESCE(pj.display_name, '') AS pj_name "
-        "FROM briefing_items b JOIN papers p ON p.id = b.paper_id "
-        "LEFT JOIN paper_summaries s ON s.paper_id = b.paper_id "
-        "LEFT JOIN judgments j ON j.user_id = b.user_id AND j.paper_id = b.paper_id "
-        "     AND j.judged_at = (SELECT MAX(j2.judged_at) FROM judgments j2 "
-        "         WHERE j2.user_id = b.user_id AND j2.paper_id = b.paper_id) "
-        "LEFT JOIN priority_journals pj ON pj.user_id = b.user_id "
-        "     AND pj.source_id = p.source_id AND p.source_id != '' "
-        "WHERE b.user_id=? AND b.date=? ORDER BY b.rank",
-        (user["id"], date)).fetchall()
+briefed_rows = briefings.briefed_rows
 
 
 def episode_title(date: str, n_papers: int, n_fulltext: int) -> str:

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Outbound link ordering (preprint DOIs are often unregistered — prefer the
-hosting page), the email 'Full summary on your dashboard' deep link, and the
+hosting page), the email 'Full abstract on your dashboard' deep link, and the
 sentence-safe email excerpt."""
 import json
 
@@ -115,7 +115,7 @@ def test_email_truncated_abstract_links_full_summary(client, test_db):
     rows = briefings.select_items(test_db, user)
     html_out = briefings.render_email(user, rows, appdb.today())
     assert f"/more/{lp}" in html_out
-    assert "Full summary on your dashboard" in html_out
+    assert "Full abstract on your dashboard" in html_out
     assert f"/more/{sp}" not in html_out                   # untruncated: no link
     # text/plain twin: same links, whole URLs on their own lines, no markup
     text_out = briefings.render_email_text(user, rows, appdb.today())

@@ -22,19 +22,25 @@ a paper that can't be fetched keeps its abstract-only treatment.
 from __future__ import annotations
 
 import argparse
+import html
 import re
 import ssl
 import sys
 import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urljoin
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.config import cfg, cfg_int, db_path
 from app import db as appdb
 
 TIMEOUT = 60
+# A web page is the paper itself only if it holds this much running prose.
+# Measured 2026-12-27 on 123 saved pages: real papers 22,000+ characters in
+# paragraphs, journal landing pages (abstract, menus, references) under 7,500.
+ARTICLE_MIN_PROSE = 12_000
+PARAGRAPH_MIN_CHARS = 300
 
 
 def _ssl_ctx():
@@ -46,15 +52,21 @@ def _ssl_ctx():
 
 
 def _get(url: str, accept: str = "*/*") -> tuple[bytes, str]:
+    return _fetch(url, accept)[:2]
+
+
+def _fetch(url: str, accept: str = "*/*") -> tuple[bytes, str, str]:
+    """(body, content type, final URL after redirects)."""
     ua = f"papersradar fulltext fetcher (mailto:{cfg('OPENALEX_MAILTO')})"
     req = urllib.request.Request(url, headers={"User-Agent": ua, "Accept": accept})
     max_bytes = cfg_int("FULLTEXT_MAX_MB") * 1024 * 1024
     with urllib.request.urlopen(req, timeout=TIMEOUT, context=_ssl_ctx()) as r:
         data = r.read(max_bytes + 1)
         ctype = (r.headers.get("Content-Type") or "").lower()
+        final = r.geturl()
     if len(data) > max_bytes:
-        return b"", ""
-    return data, ctype
+        return b"", "", final
+    return data, ctype, final
 
 
 def _sniff(data: bytes, ctype: str) -> str | None:
@@ -66,6 +78,24 @@ def _sniff(data: bytes, ctype: str) -> str | None:
     if "html" in ctype or data[:200].lstrip()[:1] in (b"<",):
         return "html"
     return None
+
+
+def _is_article(text: str) -> bool:
+    return sum(len(p) for p in (line.strip() for line in text.split("\n"))
+               if len(p) > PARAGRAPH_MIN_CHARS) >= ARTICLE_MIN_PROSE
+
+
+def _linked_pdf(page: bytes, base: str) -> str:
+    """The PDF a journal page names in its citation_pdf_url tag (the one
+    Google Scholar reads), or ''."""
+    for tag in re.findall(r"<meta\b[^>]*citation_pdf_url[^>]*>",
+                          page.decode("utf-8", "replace"), re.I):
+        m = re.search(r"""content\s*=\s*["']([^"']+)""", tag, re.I)
+        if m:
+            url = urljoin(base, html.unescape(m.group(1).strip()))
+            if url.lower().startswith(("http://", "https://")):
+                return url
+    return ""
 
 
 def _unpaywall(doi: str) -> dict:
@@ -117,14 +147,17 @@ def fetch_one(con, paper, date: str) -> str:
         con.execute("DELETE FROM paper_fulltext WHERE paper_id=?", (paper["id"],))
     for url, route in routes_for(paper):
         try:
-            data, ctype = _get(url)
+            data, ctype, final = _fetch(url)
+            kind = _sniff(data, ctype) if data else None
+            if kind == "html" and not _is_article(_html_text(data)):
+                # a landing page, not the paper: follow it to the PDF
+                pdf = _linked_pdf(data, final)
+                data, ctype = _get(pdf) if pdf else (b"", "")
+                kind = "pdf" if data and _sniff(data, ctype) == "pdf" else None
+                route = "citation-pdf"
         except Exception:
             continue
-        kind = _sniff(data, ctype) if data else None
         if not kind:
-            continue
-        # an HTML page under ~15 KB is a landing/paywall stub, not an article
-        if kind == "html" and len(data) < 15_000:
             continue
         outdir = data_dir / "fulltext" / date
         outdir.mkdir(parents=True, exist_ok=True)
@@ -187,6 +220,8 @@ def extract_text(con, paper_id: int, limit: int = EXTRACT_MAX_CHARS) -> str:
             text = _pdf_text(f, limit)
         else:
             text = _html_text(f.read_bytes())
+            if not _is_article(text):     # landing pages saved before 2026-12-27
+                return ""
     except Exception:
         return ""
     text = re.sub(r"[ \t]+", " ", text)

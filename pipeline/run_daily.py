@@ -16,10 +16,11 @@ Stages (sequential, 1 GB RAM budget — nothing runs in parallel):
   gather           shared corpus from OpenAlex/arXiv/OSF (union of user concepts)
   embed            embed corpus papers missing a vector (batched, resumable)
   shortlist-judge  per user: cosine shortlist -> batched-8 LLM judge -> judgments
-  briefings        per user due today: briefing_items + email digest (podcast
-                   users' emails are deferred to the podcast stage)
+  briefings        per user due today: pick papers (briefing_items), queue email
   fulltext         OA full text for briefed papers (grounds the summaries)
-  summaries        generated prose summary per briefed paper (dashboard card)
+  summaries        generated prose summary per briefed paper (dashboard, email)
+  emails           send the queued digests (podcast users' emails are deferred
+                   to the podcast stage); email-retry sends what is left over
   podcast          episodes (anchor/nlm engines) + deferred emails w/ status
 
 embed and shortlist-judge normally look at the last 14 days of papers.
@@ -187,8 +188,8 @@ def stage_briefings(con, date=None):
     return briefings.run(con, date)
 
 
-def stage_email_retry(con, date=None):
-    return briefings.retry_failed(con, date)
+def stage_emails(con, date=None, retry=False):
+    return briefings.send_pending(con, date, retry=retry)
 
 
 def stage_fulltext(con, date=None):
@@ -207,7 +208,7 @@ def stage_podcast(con, date=None):
 
 
 STAGES = ["profiles", "gather", "embed", "shortlist-judge", "briefings",
-          "fulltext", "summaries", "podcast"]
+          "fulltext", "summaries", "emails", "podcast"]
 
 
 def main():
@@ -232,9 +233,10 @@ def main():
             "embed": lambda: stage_embed(con, *window),
             "shortlist-judge": lambda: stage_shortlist_judge(con, *window),
             "briefings": lambda: stage_briefings(con, a.date),
-            "email-retry": lambda: stage_email_retry(con, a.date),
+            "email-retry": lambda: stage_emails(con, a.date, retry=True),
             "fulltext": lambda: stage_fulltext(con, a.date),
             "summaries": lambda: stage_summaries(con, a.date),
+            "emails": lambda: stage_emails(con, a.date),
             "podcast": lambda: stage_podcast(con, a.date),
         }[stage]
         ok = _staged(con, stage, fn) and ok

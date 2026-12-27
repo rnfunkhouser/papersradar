@@ -158,7 +158,7 @@ def test_stage_builds_episode_and_defers_email(test_db, podcast_env, monkeypatch
     _enable(test_db, user["email"])
     # briefings stage builds the items but defers the podcast user's email
     out = briefings.run(test_db, "2026-08-31")
-    assert out["emails_deferred_to_podcast"] == 1 and out["emails_sent"] == 0
+    assert out["emails_deferred_to_podcast"] == 1 and out["emails_queued"] == 0
     assert not sent
     # podcast stage: episode + the deferred email with a status footer
     out = podcast.run(test_db, "2026-08-31")

@@ -929,7 +929,7 @@
 **Per-card chip:** > «score»/10 · «flavor list»
 
 **Excerpt "more" link:**
-> Full summary on your dashboard →
+> Full abstract on your dashboard →
 
 **Explainer (small print):**
 > Each pick was scored by an AI judge reading the abstract against your Selection Criteria — the chip shows its fit score and matched flavors. Picks are ranked by fit; equally fitting papers are ordered by closeness to your seed papers. Open your dashboard to vote on picks or tune your criteria.
@@ -962,7 +962,7 @@ Every emoji/symbol currently rendered in the UI, for the planned swap to themed 
 | ★ | Topics editor star toggle (core topic); also referenced in copy as "Star (★)" in onboarding step 3 and the Settings topics hint |
 | ✕ | Remove buttons everywhere: seed rows, journal rows, topic rows, exclusion rows, coach-note dismiss |
 | ✓ | Admin users table, "admin" column |
-| → | Briefing email "Full summary on your dashboard →"; Settings audit hint "(current → suggested)" |
+| → | Briefing email "Full abstract on your dashboard →"; Settings audit hint "(current → suggested)" |
 | ← | Archive day view, "← All briefing days" back link |
 | … | Archive search placeholder ("…author…"); also in "Thinking…" (coach button) |
 | • | Bullets in the worked-example exclusions list |

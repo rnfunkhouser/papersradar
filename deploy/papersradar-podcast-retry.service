@@ -8,7 +8,7 @@ User=papersradar
 Group=papersradar
 WorkingDirectory=/srv/papersradar/app
 Environment=ENV_FILE=/srv/papersradar/.env
-# Idempotent: email-retry sends only recorded failures, fulltext skips fetched papers, podcast skips ok episodes and
+# Idempotent: email-retry sends only briefings still queued, fulltext skips fetched papers, podcast skips ok episodes and
 # already-sent emails — this run only fills in what the 3am run missed.
 ExecStart=/usr/bin/nice -n 10 /srv/papersradar/venv/bin/python3 -m pipeline.run_daily email-retry
 ExecStart=/usr/bin/nice -n 10 /srv/papersradar/venv/bin/python3 -m pipeline.run_daily fulltext

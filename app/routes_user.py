@@ -653,7 +653,7 @@ def out(request: Request, paper_id: int, ctx: str = "dashboard"):
 
 @router.get("/more/{paper_id}")
 def more(request: Request, paper_id: int):
-    """Email 'Full summary on your dashboard' link: log the click under its
+    """Email 'Full abstract on your dashboard' link: log the click under its
     own context, then land on the paper's card anchor."""
     con = db.connect()
     try:

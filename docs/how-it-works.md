@@ -253,9 +253,10 @@ Priority-journal picks are labeled on the dashboard and in email.
 - Email digests are sent only when the server has SMTP configured, at the
   frequency you chose, with a one-click unsubscribe link (signed token, no
   login needed, idempotent) and a manage link in every footer.
-- Abstract excerpts in email are cut at **sentence boundaries** (up to ~700
-  characters, never mid-sentence); trimmed cards link to the full text on
-  your dashboard.
+- Emails go out after the summaries are written. When free full text was found,
+  the card carries the whole **AI summary of the full paper**; otherwise it
+  carries the authors' abstract, cut at a **sentence boundary** (up to ~700
+  characters) with a link to the rest on your dashboard.
 - Outbound title links prefer the **DOI** for journal-published papers but
   the **hosting page** for preprints — fresh preprint DOIs are often not yet
   registered with Crossref (verified live: new PsyArXiv DOIs 404 on doi.org

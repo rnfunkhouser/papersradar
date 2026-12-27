@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Briefing stage: per user due today, select judged-but-never-briefed papers
 (fit >= BRIEFING_MIN_FIT, top BRIEFING_MAX_ITEMS) into briefing_items — the
-dashboard reads that table — and send the email digest when SMTP is
-configured (silently dashboard-only otherwise).
+dashboard reads that table — and queue the email digest. `send_pending` mails
+the queue once the summaries are written (silently dashboard-only when SMTP is
+not configured).
 """
 from __future__ import annotations
 
@@ -46,10 +47,8 @@ def select_items(con, user) -> list:
     max_items = user["briefing_size"] or cfg_int("BRIEFING_MAX_ITEMS")
     return con.execute(
         "SELECT p.*, j.fit, j.flavors_json, j.why, "
-        "COALESCE(s.summary, '') AS gen_summary, "
         "COALESCE(pj.display_name, '') AS pj_name FROM judgments j "
         "JOIN papers p ON p.id = j.paper_id "
-        "LEFT JOIN paper_summaries s ON s.paper_id = j.paper_id "
         "LEFT JOIN priority_journals pj ON pj.user_id = j.user_id "
         "     AND pj.source_id = p.source_id AND p.source_id != '' "
         "WHERE j.user_id=? AND j.profile_version=? AND j.fit >= ? "
@@ -99,6 +98,26 @@ def backfill_relevance(con, user) -> int:
     return len(ids)
 
 
+def briefed_rows(con, user, date: str):
+    """The user's briefed papers for `date`, rank order, in the shape
+    render_email expects (paper columns + fit/flavors/why + pj_name +
+    summary). Judge fields come from the latest judgment for the pair."""
+    return con.execute(
+        "SELECT p.*, b.fit, j.flavors_json, j.why, "
+        "COALESCE(s.summary, '') AS gen_summary, "
+        "COALESCE(s.grounded, 0) AS summary_grounded, "
+        "COALESCE(pj.display_name, '') AS pj_name "
+        "FROM briefing_items b JOIN papers p ON p.id = b.paper_id "
+        "LEFT JOIN paper_summaries s ON s.paper_id = b.paper_id "
+        "LEFT JOIN judgments j ON j.user_id = b.user_id AND j.paper_id = b.paper_id "
+        "     AND j.judged_at = (SELECT MAX(j2.judged_at) FROM judgments j2 "
+        "         WHERE j2.user_id = b.user_id AND j2.paper_id = b.paper_id) "
+        "LEFT JOIN priority_journals pj ON pj.user_id = b.user_id "
+        "     AND pj.source_id = p.source_id AND p.source_id != '' "
+        "WHERE b.user_id=? AND b.date=? ORDER BY b.rank",
+        (user["id"], date)).fetchall()
+
+
 def build_briefing(con, user, date: str) -> list:
     rows = select_items(con, user)
     for rank, r in enumerate(rows, 1):
@@ -132,10 +151,16 @@ def _card(r, base: str) -> dict:
         pj_name = r["pj_name"]
     except (KeyError, IndexError):
         pj_name = ""
-    # always the abstract, even when an AI summary exists; whether readers
-    # would rather have the summary here is an open question (NOTES.md)
-    body = r["abstract"] or ""
-    excerpt = email_excerpt(body)
+    # A summary written from the full paper adds methods and numbers, so it is
+    # shown whole. One written from the abstract alone only rewords it, so the
+    # authors' own abstract is shown instead.
+    keys = r.keys()
+    if "summary_grounded" in keys and r["summary_grounded"] and r["gen_summary"]:
+        label, body = "AI summary of the full paper", r["gen_summary"].strip()
+        excerpt = body
+    else:
+        label, body = "Abstract", (r["abstract"] or "").strip()
+        excerpt = email_excerpt(body)
     return {
         "title": r["title"],
         "authors": ", ".join(json.loads(r["authors_json"] or "[]")[:6]),
@@ -146,9 +171,10 @@ def _card(r, base: str) -> dict:
         "fit": f"{r['fit']:g}/10",
         "pj_name": pj_name,
         "why": r["why"] or "",
+        "label": label if excerpt else "",
         "excerpt": excerpt,
         "link": f"{base}/out/{r['id']}?ctx=email",
-        "more": (f"{base}/more/{r['id']}" if excerpt != body.strip() else ""),
+        "more": (f"{base}/more/{r['id']}" if excerpt != body else ""),
     }
 
 
@@ -178,7 +204,9 @@ def render_email(user, rows, date: str) -> str:
         more = ""
         if c["more"]:
             more = (f' <a href="{c["more"]}" style="color:#1a56db">'
-                    f'Full summary on your dashboard &rarr;</a>')
+                    f'Full abstract on your dashboard &rarr;</a>')
+        label = (f'<b style="color:#64748b">{c["label"]}:</b> '
+                 if c["label"] else "")
         cards.append(f"""
         <div style="border:1px solid #e2e8f0;border-radius:10px;padding:16px;margin:0 0 14px">
           <div style="font-size:16px;font-weight:600;line-height:1.4">
@@ -190,7 +218,7 @@ def render_email(user, rows, date: str) -> str:
             border-radius:99px;padding:2px 10px;font-size:12px;font-weight:600">
             {c['fit']}{(' · ' + html.escape(c['flavors'])) if c['flavors'] else ''}</span></div>
           <div style="color:#334155;font-size:14px;font-style:italic">{html.escape(c['why'])}</div>
-          <div style="color:#475569;font-size:13px;margin-top:8px">{html.escape(c['excerpt'])}{more}</div>
+          <div style="color:#475569;font-size:13px;margin-top:8px">{label}{html.escape(c['excerpt'])}{more}</div>
         </div>""")
     return f"""
     <div style="font-family:system-ui,-apple-system,sans-serif;max-width:640px;margin:0 auto;padding:8px">
@@ -251,9 +279,9 @@ def render_email_text(user, rows, date: str) -> str:
         if c["why"]:
             out += ["", wrap_text(c["why"], ind)]
         if c["excerpt"]:
-            out += ["", wrap_text(c["excerpt"], ind)]
+            out += ["", wrap_text(f"{c['label']}: {c['excerpt']}", ind)]
         if c["more"]:
-            out += ["", ind + "Full summary on your dashboard:", ind + c["more"]]
+            out += ["", ind + "Full abstract on your dashboard:", ind + c["more"]]
         out.append("")
     out += [
         wrap_text("Each pick was scored by an AI judge reading the abstract "
@@ -287,44 +315,56 @@ def email_deferred_to_podcast(user) -> bool:
     return bool(user["podcast_enabled"]) and bool(cfg("PODCAST_ENGINES").strip())
 
 
-def send_email(con, user, rows, date: str) -> bool | None:
-    """Email one briefing. True = sent, False = dev mode, None = failed. A
-    failure is recorded for the retry and never stops the other users' mail."""
-    subj = f"Research Radar — {len(rows)} picks for {date}"
-    try:
-        sent = mailer.send(user["email"], subj, render_email(user, rows, date),
-                           text=render_email_text(user, rows, date))
-    except Exception as e:
-        con.execute(
-            "INSERT OR REPLACE INTO briefing_email_failures(user_id, date, error, ts) "
-            "VALUES(?,?,?,?)",
-            (user["id"], date, f"{type(e).__name__}: {e}"[:300], appdb.now()))
-        con.commit()
-        print(f"[briefings] email to user {user['id']} failed: "
-              f"{type(e).__name__}: {e}", file=sys.stderr)
-        return None
-    con.execute("DELETE FROM briefing_email_failures WHERE user_id=? AND date=?",
-                (user["id"], date))
-    con.commit()
-    return sent
+RETRY_MIN_AGE_MIN = 30     # leave a still-running daily run to finish its queue
 
 
-def retry_failed(con, date: str | None = None) -> dict:
-    """Send the day's failed briefing emails again, with the same picks."""
-    from pipeline.podcast import briefed_rows
+def send_pending(con, date: str | None = None, retry: bool = False) -> dict:
+    """Send the queued briefing emails for `date`. One failure is put back in
+    the queue with its error and never stops the other users' mail.
+
+    With retry=True (the 4:30am run), only emails that failed or have waited a
+    while are sent, so a daily run that is still writing summaries keeps its
+    queue. A row is removed before sending, so two runs never send it twice."""
     date = date or appdb.today()
-    users = con.execute(
-        "SELECT u.* FROM briefing_email_failures f JOIN users u ON u.id = f.user_id "
-        "WHERE f.date=? AND u.frequency != 'none'", (date,)).fetchall()
-    sent = sum(1 for u in users
-               if send_email(con, u, briefed_rows(con, u, date), date))
-    return {"date": date, "retried": len(users), "emails_sent": sent}
+    cutoff = (dt.datetime.now() - dt.timedelta(minutes=RETRY_MIN_AGE_MIN)
+              ).isoformat(timespec="seconds")
+    users = [r["user_id"] for r in con.execute(
+        "SELECT user_id FROM briefing_outbox WHERE date=? "
+        "AND (? OR error != '' OR queued_at <= ?) ORDER BY user_id",
+        (date, not retry, cutoff)).fetchall()]
+    sent = failed = 0
+    for uid in users:
+        claimed = con.execute("DELETE FROM briefing_outbox WHERE user_id=? AND date=?",
+                              (uid, date)).rowcount
+        con.commit()
+        user = appdb.get_user(con, uid)
+        if not claimed or not user or user["frequency"] == "none":
+            continue
+        try:
+            rows = briefed_rows(con, user, date)
+            if mailer.send(user["email"], f"Research Radar — {len(rows)} picks for {date}",
+                           render_email(user, rows, date),
+                           text=render_email_text(user, rows, date)):
+                sent += 1
+        except Exception as e:
+            failed += 1
+            con.execute(
+                "INSERT OR REPLACE INTO briefing_outbox(user_id, date, error, queued_at) "
+                "VALUES(?,?,?,?)",
+                (uid, date, f"{type(e).__name__}: {e}"[:300], appdb.now()))
+            con.commit()
+            print(f"[emails] user {uid} failed: {type(e).__name__}: {e}",
+                  file=sys.stderr)
+    out = {"date": date, "queued": len(users), "emails_sent": sent,
+           "emails_failed": failed}
+    print(f"[emails] {out}", file=sys.stderr)
+    return out
 
 
 def run(con, date: str | None = None) -> dict:
     date = date or appdb.today()
     today = dt.date.fromisoformat(date)
-    built = sent = failed = deferred = backfilled = 0
+    built = queued = deferred = backfilled = 0
     for user in con.execute("SELECT * FROM users").fetchall():
         if not due_today(user, today):
             continue
@@ -336,11 +376,13 @@ def run(con, date: str | None = None) -> dict:
                 if email_deferred_to_podcast(user):
                     deferred += 1
                     continue
-                result = send_email(con, user, rows, date)
-                sent += result is True
-                failed += result is None
-    summary = {"date": date, "users_with_items": built, "emails_sent": sent,
-               "emails_failed": failed, "emails_deferred_to_podcast": deferred,
+                con.execute("INSERT OR IGNORE INTO briefing_outbox(user_id, date, "
+                            "queued_at) VALUES(?,?,?)",
+                            (user["id"], date, appdb.now()))
+                con.commit()
+                queued += 1
+    summary = {"date": date, "users_with_items": built, "emails_queued": queued,
+               "emails_deferred_to_podcast": deferred,
                "relevance_backfilled": backfilled}
     print(f"[briefings] {summary}", file=sys.stderr)
     return summary
