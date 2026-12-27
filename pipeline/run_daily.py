@@ -187,6 +187,10 @@ def stage_briefings(con, date=None):
     return briefings.run(con, date)
 
 
+def stage_email_retry(con, date=None):
+    return briefings.retry_failed(con, date)
+
+
 def stage_fulltext(con, date=None):
     from pipeline import fetch_fulltext
     return fetch_fulltext.run(con, date)
@@ -209,7 +213,7 @@ STAGES = ["profiles", "gather", "embed", "shortlist-judge", "briefings",
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("stage", choices=STAGES + ["all"])
+    ap.add_argument("stage", choices=STAGES + ["all", "email-retry"])
     ap.add_argument("--since", help="window start (YYYY-MM-DD): gather with "
                     "'all'; also embed or shortlist-judge when run alone")
     ap.add_argument("--until", help="window end, inclusive (YYYY-MM-DD): embed "
@@ -228,6 +232,7 @@ def main():
             "embed": lambda: stage_embed(con, *window),
             "shortlist-judge": lambda: stage_shortlist_judge(con, *window),
             "briefings": lambda: stage_briefings(con, a.date),
+            "email-retry": lambda: stage_email_retry(con, a.date),
             "fulltext": lambda: stage_fulltext(con, a.date),
             "summaries": lambda: stage_summaries(con, a.date),
             "podcast": lambda: stage_podcast(con, a.date),

@@ -8,6 +8,21 @@ Not applicable. Operational web service; no manuscript.
 
 ## Open items
 
+### From 2026-12-27
+- **Revisit: abstract or AI summary in the briefing emails?** Emails show about the first 100
+  words of the abstract (`EMAIL_EXCERPT_CHARS`), with the rest and the AI summary on the
+  dashboard. Undecided which readers prefer; could ask users or offer a setting. Switching
+  means writing summaries before the emails go out (`briefings._card`, stage order in
+  `run_daily.py`). Skip a dropdown: email apps support it inconsistently.
+- Sign-in emails: the server hands them to Brevo in about a second, but several university
+  addresses took over two minutes from request to click, and no Gmail address did. Find out
+  whether Brevo or the recipient's mail system holds them (Brevo's log shows sent and
+  delivered times).
+- Sign-in form: watch whether the trap field stops the bots (about 5 links a day to
+  strangers). If not, add a CAPTCHA. The cap is 100 new addresses a day.
+- Decide on scheduled off-server backups and on `HEALTHCHECK_PING_URL`.
+- Decide on a public changelog.
+
 ### From 2026-12-23
 - Watch the first post-outage run (2026-12-24, 3am PT): briefings should go out to all due users,
   and the 5:15am health check should stay silent. Check the raw source of a briefing to see

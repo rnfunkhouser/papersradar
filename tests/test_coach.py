@@ -4,6 +4,7 @@ draft suggestions (JSON, nothing applied), vote-informed audit (gating,
 history, previous-audit context), and the shared per-user daily rate limit.
 All LLM calls stubbed at pipeline.providers.chat."""
 import json
+import threading
 
 import pytest
 
@@ -322,7 +323,7 @@ def test_coach_calls_flow_through_provider_accounting(client, test_db, monkeypat
     — stub the transport, not the router."""
     from pipeline import providers
     monkeypatch.setenv("GROQ_API_KEY", "k")
-    providers._CON = None
+    providers._LOCAL = threading.local()
     monkeypatch.setattr(
         providers, "_post_json",
         lambda url, payload, key, timeout, provider=None: {

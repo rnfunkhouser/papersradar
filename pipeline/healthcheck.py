@@ -12,7 +12,7 @@ exit codes.
 
 Checks: the daily run happened and every stage finished; each paper source is
 answering; the embed stage was not stopped by a provider failure; every user
-had papers queued for judging and all of them were judged; briefings were built; full text was
+had papers queued for judging and all of them were judged; briefings were built and emailed; full text was
 fetched for some of the briefed papers; the ranking still finds hidden seed papers;
 podcast engines; the public site answers; disk space; a long-pending reboot.
 
@@ -103,7 +103,7 @@ def check_pipeline(con) -> list[str]:
                 problems.append(f"Stage '{stage}' did not run after the last "
                                 f"gather ({gather['started_at']}); the pipeline "
                                 f"was probably stopped partway.")
-    problems += check_sources(con)
+    problems += check_sources(con) + check_emails(con)
 
     embed = _latest(con, "embed")
     if embed and embed["status"] == "ok":
@@ -156,6 +156,18 @@ def check_pipeline(con) -> list[str]:
                     problems.append(f"Podcast engine '{eng}' failed for "
                                     f"{u.get('user')}: {str(status)[:200]}")
     return problems
+
+
+def check_emails(con) -> list[str]:
+    """Briefing emails still undelivered after the 4:30am retry."""
+    rows = con.execute(
+        "SELECT error FROM briefing_email_failures f JOIN users u ON u.id = f.user_id "
+        "WHERE f.date=? AND u.frequency != 'none'", (appdb.today(),)).fetchall()
+    if not rows:
+        return []
+    return [f"{len(rows)} briefing email(s) could not be sent today, even after "
+            f"a retry. Those users can still see their picks on the dashboard. "
+            f"Last error: {rows[-1]['error']}"]
 
 
 def check_sources(con) -> list[str]:

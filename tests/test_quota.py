@@ -2,6 +2,7 @@
 """Provider quota accounting: DB counters, daily caps enforced by the router
 and the embedder, error counting."""
 import datetime as dt
+import threading
 
 import pytest
 
@@ -34,7 +35,7 @@ def test_router_respects_daily_cap(test_db, monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "k")
     monkeypatch.setenv("GEMINI_API_KEY", "")
     monkeypatch.setenv("OPENROUTER_API_KEY", "")
-    providers._CON = None
+    providers._LOCAL = threading.local()
     cap = next(p["rpd"] for p in providers.PROVIDERS if p["name"] == "groq")
     test_db.execute(
         "INSERT INTO provider_usage(date, provider, ok_count) VALUES(?,?,?)",
@@ -54,7 +55,7 @@ def test_router_requires_some_key(test_db, monkeypatch):
 
 def test_embedder_respects_openrouter_cap(test_db, monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
-    providers._CON = None
+    providers._LOCAL = threading.local()
     emb = NemotronEmbedder()
     test_db.execute(
         "INSERT INTO provider_usage(date, provider, ok_count) VALUES(?,?,?)",
@@ -100,7 +101,7 @@ def test_openrouter_rpd_is_configurable(test_db, monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
     for env in ("GROQ_API_KEY", "GEMINI_API_KEY"):
         monkeypatch.setenv(env, "")
-    providers._CON = None
+    providers._LOCAL = threading.local()
     # default ships at the safe plain-free value
     monkeypatch.delenv("OPENROUTER_RPD", raising=False)
     assert NemotronEmbedder().rpd == 50
@@ -168,7 +169,7 @@ def _fake_openrouter(monkeypatch, calls):
 def test_embedder_free_failure_stops_without_paid_fallback(test_db, monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
     monkeypatch.setenv("EMBED_PAID_FALLBACK", "0")
-    providers._CON = None
+    providers._LOCAL = threading.local()
     calls = []
     _fake_openrouter(monkeypatch, calls)
     with pytest.raises(QuotaExceeded):
@@ -179,7 +180,7 @@ def test_embedder_free_failure_stops_without_paid_fallback(test_db, monkeypatch)
 def test_embedder_falls_back_to_paid_endpoint(test_db, monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
     monkeypatch.setenv("EMBED_PAID_FALLBACK", "1")
-    providers._CON = None
+    providers._LOCAL = threading.local()
     calls = []
     _fake_openrouter(monkeypatch, calls)
     emb = NemotronEmbedder()

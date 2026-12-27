@@ -24,7 +24,7 @@ RATE_PER_IP = 30            # per client IP per window
 RATE_WINDOW_MIN = 15
 # sign-in links per day to addresses that have no account, all visitors together:
 # bots have been using the form to mail strangers. Existing users never count.
-NEW_ADDRESSES_PER_DAY = 60
+NEW_ADDRESSES_PER_DAY = 100
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 

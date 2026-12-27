@@ -101,15 +101,15 @@ def test_dashboard_card_shows_summary(client, test_db, owner):
     assert "<details><summary>Abstract</summary>" in r.text
 
 
-def test_email_excerpt_prefers_generated_summary(test_db, owner):
+def test_email_shows_the_abstract_even_when_a_summary_exists(test_db, owner):
     from pipeline import briefings
     row = {"id": 1, "title": "T", "authors_json": "[]", "venue": "V",
            "pub_date": "2026-09-04", "fit": 8.0, "flavors_json": "[]",
-           "why": "fits", "abstract": "THE ABSTRACT TEXT should not lead.",
-           "gen_summary": "THE GENERATED SUMMARY leads the email card. " * 30}
+           "why": "fits", "abstract": "THE ABSTRACT TEXT leads the email card. " * 30,
+           "gen_summary": "THE GENERATED SUMMARY stays on the dashboard."}
     html_out = briefings.render_email(owner, [row], "2026-09-04")
-    assert "THE GENERATED SUMMARY" in html_out
-    assert "THE ABSTRACT TEXT" not in html_out
+    assert "THE ABSTRACT TEXT" in html_out
+    assert "THE GENERATED SUMMARY" not in html_out
     assert "Full summary on your dashboard" in html_out   # truncated -> link
 
 

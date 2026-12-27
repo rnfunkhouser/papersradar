@@ -21,6 +21,7 @@ import json
 import os
 import ssl
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -111,14 +112,15 @@ _LAST_CALL: dict = {}
 _BAD_KEY: set = set()
 _OUT_TODAY: dict = {}      # provider -> date its daily quota or credit ran out
 _TOKENS: dict = {}         # provider -> [(monotonic time, tokens)], last minute
-_CON = None
+# One connection per thread: SQLite refuses a connection opened by another
+# thread, and the web app calls this module from many (profile builds, coach).
+_LOCAL = threading.local()
 
 
 def _con():
-    global _CON
-    if _CON is None:
-        _CON = appdb.connect()
-    return _CON
+    if getattr(_LOCAL, "con", None) is None:
+        _LOCAL.con = appdb.connect()
+    return _LOCAL.con
 
 
 def calls_today(provider: str) -> int:

@@ -132,13 +132,9 @@ def _card(r, base: str) -> dict:
         pj_name = r["pj_name"]
     except (KeyError, IndexError):
         pj_name = ""
-    # excerpt the GENERATED summary when one exists (it continues
-    # seamlessly on the dashboard card); abstract excerpt is the fallback
-    # for rows briefed/emailed before the summaries stage ran
-    try:
-        body = r["gen_summary"] or r["abstract"] or ""
-    except (KeyError, IndexError):
-        body = r["abstract"] or ""
+    # always the abstract, even when an AI summary exists; whether readers
+    # would rather have the summary here is an open question (NOTES.md)
+    body = r["abstract"] or ""
     excerpt = email_excerpt(body)
     return {
         "title": r["title"],
@@ -291,10 +287,44 @@ def email_deferred_to_podcast(user) -> bool:
     return bool(user["podcast_enabled"]) and bool(cfg("PODCAST_ENGINES").strip())
 
 
+def send_email(con, user, rows, date: str) -> bool | None:
+    """Email one briefing. True = sent, False = dev mode, None = failed. A
+    failure is recorded for the retry and never stops the other users' mail."""
+    subj = f"Research Radar — {len(rows)} picks for {date}"
+    try:
+        sent = mailer.send(user["email"], subj, render_email(user, rows, date),
+                           text=render_email_text(user, rows, date))
+    except Exception as e:
+        con.execute(
+            "INSERT OR REPLACE INTO briefing_email_failures(user_id, date, error, ts) "
+            "VALUES(?,?,?,?)",
+            (user["id"], date, f"{type(e).__name__}: {e}"[:300], appdb.now()))
+        con.commit()
+        print(f"[briefings] email to user {user['id']} failed: "
+              f"{type(e).__name__}: {e}", file=sys.stderr)
+        return None
+    con.execute("DELETE FROM briefing_email_failures WHERE user_id=? AND date=?",
+                (user["id"], date))
+    con.commit()
+    return sent
+
+
+def retry_failed(con, date: str | None = None) -> dict:
+    """Send the day's failed briefing emails again, with the same picks."""
+    from pipeline.podcast import briefed_rows
+    date = date or appdb.today()
+    users = con.execute(
+        "SELECT u.* FROM briefing_email_failures f JOIN users u ON u.id = f.user_id "
+        "WHERE f.date=? AND u.frequency != 'none'", (date,)).fetchall()
+    sent = sum(1 for u in users
+               if send_email(con, u, briefed_rows(con, u, date), date))
+    return {"date": date, "retried": len(users), "emails_sent": sent}
+
+
 def run(con, date: str | None = None) -> dict:
     date = date or appdb.today()
     today = dt.date.fromisoformat(date)
-    built = sent = deferred = backfilled = 0
+    built = sent = failed = deferred = backfilled = 0
     for user in con.execute("SELECT * FROM users").fetchall():
         if not due_today(user, today):
             continue
@@ -306,12 +336,11 @@ def run(con, date: str | None = None) -> dict:
                 if email_deferred_to_podcast(user):
                     deferred += 1
                     continue
-                subj = f"Research Radar — {len(rows)} picks for {date}"
-                if mailer.send(user["email"], subj, render_email(user, rows, date),
-                               text=render_email_text(user, rows, date)):
-                    sent += 1
+                result = send_email(con, user, rows, date)
+                sent += result is True
+                failed += result is None
     summary = {"date": date, "users_with_items": built, "emails_sent": sent,
-               "emails_deferred_to_podcast": deferred,
+               "emails_failed": failed, "emails_deferred_to_podcast": deferred,
                "relevance_backfilled": backfilled}
     print(f"[briefings] {summary}", file=sys.stderr)
     return summary
