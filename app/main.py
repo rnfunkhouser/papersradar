@@ -27,6 +27,8 @@ def create_app() -> FastAPI:
                           openapi_url=None)
     from app import (routes_admin, routes_coach, routes_journals,
                      routes_podcast, routes_public, routes_user, routes_zotero)
+    from app.web import renew_session
+    application.middleware("http")(renew_session)
     application.include_router(routes_public.router)
     application.include_router(routes_user.router)
     application.include_router(routes_admin.router)

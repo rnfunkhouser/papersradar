@@ -317,7 +317,7 @@ Verified against the code (see `/privacy` for the user-facing statement):
   go to the LLM providers (Groq, Gemini, OpenRouter) for judging and
   coach calls. Never your email, name, or click history.
 - Sign-in links are single-use, 20-minute, stored only as SHA-256 hashes.
-  Sessions are signed cookies (90 days).
+  Sessions are signed cookies (90 days, restarted by each day of use).
 - A private Zotero API key (the non-recommended path) is encrypted at rest
   and never rendered to any page; the recommended public-group path stores no
   key at all.

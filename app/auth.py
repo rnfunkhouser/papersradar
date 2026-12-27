@@ -2,7 +2,7 @@
 """Magic-link auth + signed-cookie sessions. No passwords anywhere.
 
 Tokens: 32 random url-safe bytes; only the SHA-256 hex is stored, single-use,
-20-minute expiry. Sessions: `uid.expiry.hmac` signed with APP_SECRET.
+20-minute expiry. Sessions: `uid.expiry.hmac` signed with APP_SECRET, renewed by use.
 Rate limits are DB-backed so they survive restarts.
 """
 from __future__ import annotations
@@ -178,6 +178,13 @@ def make_session(uid: int) -> str:
     exp = int((dt.datetime.now() + dt.timedelta(days=SESSION_TTL_DAYS)).timestamp())
     payload = f"{uid}.{exp}"
     return payload + "." + _sign(payload)
+
+
+def session_needs_renewal(cookie: str) -> bool:
+    """True once a day has passed since a (valid) session was issued, so each
+    day of use restarts the 90 days without a new cookie on every page."""
+    days_left = (int(cookie.split(".")[1]) - dt.datetime.now().timestamp()) / 86400
+    return days_left < SESSION_TTL_DAYS - 1
 
 
 def read_session(cookie: str | None) -> int | None:

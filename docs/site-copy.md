@@ -291,7 +291,7 @@
 **Button:** > Email me a sign-in link
 
 **Hint under button:**
-> Sign-in links work once; after you click one, you'll stay signed in on this device for 90 days (sign out anytime).
+> Sign-in links work once; after you click one, you'll stay signed in on this device for 90 days after your last visit (sign out anytime).
 
 **"Your data" paragraph:**
 > **Your data:** we store your email, your research-interest text, your seed papers, and (if you use them) your votes and briefing clicks — nothing more. We send you only the briefings you ask for and login links you request, run no trackers, never sell or share data, and you can delete everything yourself in Settings. Full privacy note.
@@ -342,7 +342,7 @@
 > Describe your research · Topics & intersections · Not interested · Seed papers · About you · Priority journals · Review & launch
 
 **First-sign-in notice (shown once, also on dashboard):**
-> You're signed in — you'll stay signed in on this device for 90 days.
+> You're signed in — you'll stay signed in on this device for 90 days after your last visit.
 
 ## Step 0 — The entry fork
 
@@ -540,7 +540,7 @@
 **H1:** > Your briefing
 
 **Welcome notice (first sign-in):**
-> You're signed in — you'll stay signed in on this device for 90 days. You can sign out anytime from the menu above.
+> You're signed in — you'll stay signed in on this device for 90 days after your last visit. You can sign out anytime from the menu above.
 
 **Sub-line:**
 > «date» · «n» picks · how these scores work
@@ -827,7 +827,7 @@
 > Your account lives in a single database on our server. It holds: your **email address** and name, your **research-interest text** (your description, topics, and exclusions), your **seed papers**, your settings (briefing frequency and size, scope option, **priority journals**), and — if you use them — your **thumbs-up/down votes**, **briefing click logs** (which picks you opened), and any **AI-coach drafts and audit reports** generated from your own seeds and votes, plus the briefings and fit scores we compute for you. That's it — there is nothing else to store, because there are no payments and no profiles beyond your research interests.
 
 **Panel — Signing in:**
-> There are no passwords. Sign-in links are **one-time** and expire in 60 minutes; we keep only a **hashed** copy of each link's token, so a stored token can't be replayed. After you click a link, you stay signed in on that device via a signed browser **cookie** for **90 days** (or until you sign out).
+> There are no passwords. Sign-in links are **one-time** and expire in 60 minutes; we keep only a **hashed** copy of each link's token, so a stored token can't be replayed. After you click a link, you stay signed in on that device via a signed browser **cookie** for **90 days** after your last visit (or until you sign out).
 
 **Panel — Zotero:**
 > The recommended way to connect Zotero is a **public group library**, which needs no API key at all. If you instead provide a private read-only API key, it is **encrypted at rest** and **never displayed again** — not to you, not in any page. You can disconnect at any time.

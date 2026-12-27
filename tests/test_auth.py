@@ -6,6 +6,7 @@ import datetime as dt
 import pytest
 
 from app import auth
+from app import db as appdb
 
 
 def test_email_validation():
@@ -125,3 +126,41 @@ def test_new_address_cap_never_blocks_existing_users(test_db, monkeypatch):
         auth.check_rate_limit(test_db, "n3@x.org", "1.1.1.3")
     auth.check_rate_limit(test_db, "n1@x.org", "1.1.1.1")        # asking again is fine
     auth.check_rate_limit(test_db, "member@x.org", "1.1.1.4")
+
+
+def _aged_cookie(uid: int, days_since_login: int) -> str:
+    exp = int((dt.datetime.now() + dt.timedelta(
+        days=auth.SESSION_TTL_DAYS - days_since_login)).timestamp())
+    payload = f"{uid}.{exp}"
+    return payload + "." + auth._sign(payload)
+
+
+def _days_left(cookie: str) -> float:
+    return (int(cookie.split(".")[1]) - dt.datetime.now().timestamp()) / 86400
+
+
+def test_a_visit_restarts_the_90_days(client, test_db):
+    uid = appdb.ensure_user(test_db, "back@x.org")["id"]
+    client.cookies.set("pr_session", _aged_cookie(uid, 80))
+    r = client.get("/about")
+    assert _days_left(r.cookies["pr_session"]) > 89
+    assert auth.read_session(r.cookies["pr_session"]) == uid
+    set_cookie = r.headers["set-cookie"].lower()
+    assert "httponly" in set_cookie and "samesite=lax" in set_cookie
+
+
+def test_renewal_happens_at_most_once_a_day_and_never_undoes_sign_out(client, test_db):
+    uid = appdb.ensure_user(test_db, "same@x.org")["id"]
+    client.cookies.set("pr_session", _aged_cookie(uid, 0))
+    assert "set-cookie" not in client.get("/about").headers      # already fresh
+    client.cookies.clear()
+    assert "set-cookie" not in client.get("/about").headers      # not signed in
+    client.cookies.set("pr_session", _aged_cookie(uid, 91))
+    assert "set-cookie" not in client.get("/about").headers      # expired stays so
+    client.cookies.clear()
+    client.cookies.set("pr_session", _aged_cookie(999999, 80))
+    assert "set-cookie" not in client.get("/about").headers      # deleted account
+    client.cookies.clear()
+    client.cookies.set("pr_session", _aged_cookie(uid, 80))
+    out = client.get("/logout").headers.get_list("set-cookie")
+    assert len(out) == 1 and "max-age=0" in out[0].lower()

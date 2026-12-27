@@ -43,7 +43,21 @@ def get_user(request: Request, con):
         return None
     user = db.get_user(con, uid)
     request.state.user = user
+    if user and auth.session_needs_renewal(request.cookies[SESSION_COOKIE]):
+        request.state.renew_session = uid
     return user
+
+
+async def renew_session(request: Request, call_next):
+    """Middleware: restart the 90 days for a signed-in visitor. A response that
+    already sets the cookie (sign-in, sign-out, deletion) is left alone."""
+    resp = await call_next(request)
+    uid = getattr(request.state, "renew_session", None)
+    if uid is not None and not any(
+            c.startswith(SESSION_COOKIE + "=")
+            for c in resp.headers.getlist("set-cookie")):
+        set_session_cookie(resp, uid)
+    return resp
 
 
 def login_redirect() -> RedirectResponse:
